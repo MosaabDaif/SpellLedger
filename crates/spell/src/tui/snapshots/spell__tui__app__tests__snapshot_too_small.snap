@@ -1,0 +1,20 @@
+---
+source: crates/spell/src/tui/app.rs
+expression: "screen(&mut app, MIN_WIDTH - 1, MIN_HEIGHT)"
+---
+"Spell Ledger needs at least 60×16. This terminal is 59×16. "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "
+"                                                           "

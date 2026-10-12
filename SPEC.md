@@ -1,0 +1,315 @@
+# Spell Ledger: build spec
+
+Read this whole file before writing any code. Then do M0, show me the module layout and the schema, and stop for my review.
+
+## What we're building
+
+A minimal terminal companion for writing correct British English, every day. It learns which words I misspell, drills them until they stick, and checks my writing once I've committed to a spelling. I'm preparing for IELTS right now, but this is not an exam tool: it must stay useful for years after the exam. Vim-style modal editing is the heart of the interface. I run `spell` and I'm typing.
+
+Principles. When in doubt, choose the smaller thing.
+
+1. **Minimal.** One pane, a vim statusline, a `:` command line. No sidebar, no mouse, no splash screen, no animation.
+2. **Vim first, but approachable.** The basic loop needs no vim knowledge: type the word, press Enter. Everything beyond that is vim: modes, motions, operators and `:` commands.
+3. **Everyday, not a course.** A useful session takes 5 to 10 minutes. Missing days is fine: no guilt screens, no wall of overdue cards. The 14-day plan is an optional programme, and the app is just as useful after it ends.
+4. **British English writing.** en-GB is the only target. An American spelling in prose is a slip. Code is left alone.
+5. **Produce, don't recognise.** Never show a word before I've typed an attempt, except in Study mode, on purpose.
+6. **No checking while I type.** No autocorrect, completion, suggestions or underlines while I write. Checking happens only after I commit: `Enter`, `:check` or `spell try`.
+7. **Offline and private.** The app never touches the network. No telemetry, no auto-update. All my data lives in one SQLite file.
+
+## About me
+
+- I'm an experienced Rust, C, Zig and Lua programmer on NixOS with flakes. I'm reading the code as you write it to learn how it's built. Write clear code in small modules, avoid clever abstractions, and explain non-obvious decisions in short comments.
+- English is my second language. I write British English and want it to become automatic. IELTS accepts British or American spelling but not a mix, so I'm committing to British everywhere in prose. Programming shows me American spellings all day (color, center, initialize); keep them out of my prose without touching code.
+- I meet many new words while reading. Capturing a word with the sentence I found it in, then testing myself on it, is a core flow.
+- I use Anki with FSRS at 90% desired retention for Spanish. Use the same here.
+
+## Everyday use (design for this)
+
+- **Daily:** run `spell`, do one session of 20 cards (5–10 minutes), quit.
+- **While reading:** `spell add <word> -c "the sentence"` from any shell.
+- **While writing anything that matters** (an email, a report, a message): write without autocorrect, then run `spell check draft.md`, or `spell try <word>` for a single word I'm unsure of.
+- **Weekly:** open `:slips` to see what I keep getting wrong and what I've fixed.
+- **Intensive periods** (such as the weeks before an exam): `:plan start` runs the 14-day programme.
+
+## Stack
+
+- **Rust**, edition 2024, MSRV 1.88. One cargo workspace with two crates:
+  - `spell-core` (lib): data, scheduling, alignment, classifier, text checking. No terminal dependencies. Fully unit-tested.
+  - `spell` (bin): the TUI and the CLI.
+- `ratatui` 0.30 + `crossterm` 0.29.
+- `edtui` 0.11.x (MIT) for vim editing: single-line mode for answer boxes, multi-line for writing. Wrap it in our own `Editor` type so it can be replaced. **Spike it first**: confirm it builds with ratatui 0.30, that single-line mode works, and that we can read its current mode for the statusline and cursor shape. If any of these fail, stop and propose a small in-house modal editor instead.
+- `fsrs` (open-spaced-repetition/fsrs-rs, FSRS-6) for scheduling. Not `rs-fsrs`.
+- `rusqlite` (bundled) with `PRAGMA user_version` migrations.
+- `mlua` 0.12 (`lua54`, `vendored`) for config only: an `init.lua`, like Neovim.
+- `clap` (derive), `serde`/`serde_json`, `directories` (XDG paths), `anyhow`/`thiserror`, `jiff` for time, `quick-xml` for importing WordNet.
+- Dev-dependencies: `proptest` and `insta`.
+- Use `cargo add` for each and tell me the versions you got. **Ask before adding any other dependency.** No network crates.
+
+## Nix
+
+`flake.nix` with:
+- `devShells.default`: Rust ≥ 1.88 (fenix or rust-overlay), rust-analyzer, clippy, rustfmt, cargo-nextest, sqlite, and espeak-ng and piper if nixpkgs has them.
+- `packages.default`: built with crane.
+- `checks`: fmt, clippy with `-D warnings`, tests.
+- From M3 on, `packages.spell-data`: the British word list and spelling variants (SCOWL with VarCon) and Open English WordNet, fetched with pinned hashes. First check whether nixpkgs already packages SCOWL with British lists and VarCon (`pkgs.scowl`); use it if so, otherwise `fetchurl` the releases. Wrap the default package so `SPELL_DATA_DIR` points at `spell-data`, so that on NixOS everything works with no setup. Nix fetches data at build time; the app itself never downloads anything.
+
+Verify every attribute name with `nix search nixpkgs` and comment out any that don't exist. `nix flake check` must pass. No Home Manager module yet.
+
+## The vim interface (the most important section)
+
+### Screen
+
+```
+                                                                 
+   noun · 7 letters                                              
+   a general plan that gives the main points of something        
+                                                                 
+   She sketched an _______ of the essay before she started.      
+                                                                 
+   ▏outl▏                                                        
+                                                                 
+ INSERT │ practice 3/20 │ due 12 · new 5 │ ✗ 2 │ 5/7d            
+:                                                                
+```
+
+- One main pane: a centred column, at most about 72 characters wide.
+- **Statusline** (one row): the mode, the view and position, due and new counts, today's misses, and days practised in the last week (`5/7d`, a gentler measure than a streak). While a plan runs it also shows `day 4/14`. On the right: pending keys (like vim's `showcmd`).
+- **Command line** (one row) below it, exactly like vim: `:` commands, `/` search, messages and errors (`E: unknown command: foo`).
+- Colours: the default theme uses only the terminal's 16 ANSI colours, so it matches my terminal. One optional theme (catppuccin mocha). Respect `NO_COLOR`. Never use colour alone to carry meaning; pair it with a glyph, strike-through or underline.
+- Cursor shape follows the mode: block in NORMAL, bar in INSERT, underline in replace. Restore the terminal's cursor on exit and on panic.
+- Must work over SSH and inside tmux or Herdr panes. Minimum size 60×16.
+
+### Getting started without vim
+
+- On first run, the command line shows: `Type the word and press Enter · Esc for vim keys · :help for everything`.
+- `:help` opens on a short "Start here" section with the handful of keys needed for daily use, then the full reference.
+- The practice loop works with only letters, Backspace and Enter.
+
+### Modes
+
+- **NORMAL**: navigation and commands. The default for lists and result screens.
+- **INSERT**: typing. Answer boxes open straight in INSERT so I can type at once.
+- **VISUAL**: in the writing editor.
+- **COMMAND** after `:`, **SEARCH** after `/`.
+- `Esc` and `Ctrl-[` always return to NORMAL. An insert-mode escape mapping such as `jk` can be set in config.
+
+### Answer box (single line)
+
+- Opens in INSERT. `Enter` submits from INSERT or NORMAL.
+- `Esc` switches to NORMAL so I can fix letters the vim way: `h l w b e 0 ^ $ f t ; ,`, `x r s ~`, `cw ciw dw D C`, `u Ctrl-r .`, `i a I A`. Counts work (`3x`).
+- INSERT keys: Backspace, `Ctrl-w` (delete word), `Ctrl-u` (delete to start).
+- Paste is ignored (drop bracketed paste). No completion of any kind.
+- Fixing an attempt before pressing `Enter` is not penalised. It is still recall.
+
+### Normal-mode keys in practice
+
+- `<leader>` is Space by default (configurable).
+- `K`: definition popup (vim's lookup key).
+- `<leader>l` says the word aloud; `<leader>s` says the sentence.
+- `<leader>h` hint: reveals the next letter. Using a hint makes the rating Hard.
+- On the result screen: `Enter` or `n` goes to the next card. `1` to `4` override the FSRS rating (Again / Hard / Good / Easy) before moving on. `gm` writes or edits a mnemonic for the word. `dd` suspends the word, and `u` undoes that.
+
+### Lists (words, slips)
+
+`j k gg G Ctrl-d Ctrl-u`, `/` search with `n N`, `Enter` to open, `K` for the definition, `o` to add a word (opens a `:add` prompt), `dd` to delete (undo with `u`), `Esc` or `q` to go back.
+
+### Command line
+
+- Commands accept unique prefixes, Tab completion, and history with Up/Down:
+  `:practice [pack|label]` `:add <word> [| sentence [| source]]` `:test new` `:try <word>` `:words` `:slips` `:write [15m] [200w]` `:w` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
+- `:help` (and `?` in NORMAL) opens a scrollable overlay generated from the live keymap and command table, so it never goes out of date.
+- Multi-key sequences use `timeoutlen` (default 1000 ms) and show pending keys in the statusline.
+
+### Config: `$XDG_CONFIG_HOME/spell-ledger/init.lua` (optional)
+
+```lua
+local s = require("spell")
+s.opt.theme = "terminal"          -- or "catppuccin"
+s.opt.leader = " "
+s.opt.session_size = 20
+s.opt.new_per_day = 10            -- rises to 15 while a plan runs
+s.opt.retention = 0.90
+s.opt.spelling = "ise"            -- or "oxford": accepts -ize, still requires -yse
+s.opt.listen_after_days = 21
+s.opt.tts = { "piper", "espeak-ng" }
+s.keymap.set("i", "jk", "<Esc>")
+s.keymap.set("n", "<leader>h", "hint")
+```
+
+- The app runs with no config. An invalid option falls back to its default and shows a message in the command line. `:source` reloads the config.
+- The Lua runtime is sandboxed: no `os.execute`, no `io`, and no `require` except the `spell` module.
+
+## Start-up and daily practice
+
+`spell` with no arguments opens straight into practice, in INSERT mode, on the first card. No menu, no setup, no questions. The queue builds itself in this order:
+
+1. Due words from my error log, lowest recall probability (FSRS retrievability) first.
+2. Other due reviews, lowest recall probability first.
+3. New words, up to `new_per_day`: words I captured from reading, then the plan's pack if a plan is running, then the built-in packs in order.
+
+- After `session_size` cards, show a short summary: right first time, words to watch, and how many are due tomorrow. `Enter` keeps going; `:q` stops.
+- After a break, never dump the whole backlog. Each session still has `session_size` cards, picked by lowest recall probability, so overdue words spread over the next few days.
+- If nothing is due and the new-word limit is used up, offer my weakest words. Never show an empty screen.
+- Save every answer immediately, so `:q` or `Ctrl-c` can quit at any moment without losing anything.
+
+**First run:** create the database, seed the built-in packs, put "outline" in the error log as entry #1 (I wrote it as "out line"), show the start hint, and go straight to practice.
+
+## Practice
+
+### Three card modes
+
+A word moves up a mode after consecutive successes and down after a miss.
+
+1. **Study** (look, cover, write, check): for new words and any word missed twice in a row. Shows the word in syllables, the memory tip and the example sentence. `Enter` covers it, then I type it from memory.
+2. **Recall** (the default): the front shows the part of speech, letter count, definition, and the example sentence with the word gapped. I type the word.
+3. **Listen**: text-to-speech says the word, then the sentence. The front shows only the gapped sentence. I type the word. Used once a card's stability passes `listen_after_days`, and only when a TTS engine is available; otherwise stay in Recall.
+
+### After I submit
+
+- **Correct:** a short confirmation, the word in syllables, and the tip. `Enter` for the next card.
+- **Wrong:** the proof-marks view (below), the error labels each with a one-line fix tip, then a retype box in INSERT. I must type the correct spelling once to continue. For words I've missed twice, hide the proof view during the retype (cover, then write). The word comes back 3 to 7 cards later in the same session, one mode easier. Only the first attempt per session counts for FSRS.
+
+### FSRS
+
+- Ratings: wrong → Again; correct with a hint → Hard; correct → Good; Easy only by manual override (`4`).
+- Use the `fsrs` crate's next-state calculation with desired retention 0.90 (configurable). Implement short learning and relearning steps yourself (defaults 1 min and 10 min; relearn 10 min).
+- Store every review, so an optimiser can be added later. Don't build the optimiser now.
+
+## Diff and error analysis
+
+This is the heart of the app. Implement it yourself (no crate) and test it thoroughly. I want to read it.
+
+- Optimal-string-alignment Damerau–Levenshtein with backtrace, producing ops: Match, Sub, Extra (typed but not in the target), Missing, Swap.
+- **Proof-marks view:** my attempt aligned above the correct spelling. Wrong and extra letters struck through, missing letters marked `^`, swaps marked `<>`. It must still read correctly with no colour.
+- **Labels.** Each miss gets one or more:
+  - Mechanical: wrong vowel, missing vowel, missing consonant, missing double letter, extra double letter, extra letter, wrong consonant, swapped letters, word boundary (one word vs two: "out line" → "outline", "alot" → "a lot").
+  - Rule (each linked to a pattern pack): Americanism (check this first: my attempt is the US form of the target), -our/-re, -ise/-yse, L-doubling, practice/practise, suffix rule, ie/ei, y→i, unstressed vowel, double consonant, silent letter, homophone (my attempt is a real word in the target's homophone set).
+  - Derive rule labels from the word's tags plus where the edit happened. For example, a vowel substitution in a word tagged `unstressed` is labelled "unstressed vowel".
+- Every label has a fix tip and a pattern pack, kept in one table in `spell-core`. Examples:
+  - unstressed vowel → "Find the word family: definite ← finite, relevant ← relate."
+  - missing double letter → "Count the consonants syllable by syllable: ac-com-mo-date."
+  - Americanism → "Prose is British: colour, centre, organise. Leave code American."
+- **Suggestions** (for `:check`, `z=` and `spell try`): rank candidates from the British word list by our alignment distance, breaking ties with a phonetic key (Double Metaphone). Implementing it in-house is fine; ask before adding a crate for it.
+- Golden tests, at minimum: seperate, definately, recieve, beleive, wierd, accomodate, embarass, occurence, untill, goverment, enviroment, rythm, tommorrow, wensday, febuary, color, realize, analyze, traveled, "out line", alot, and loose (for lose, in a cloze). Add a `proptest` property: applying the ops to the attempt reproduces the target.
+
+## Capture from reading
+
+- CLI, which works without the TUI running: `spell add <word> [-c "the sentence I saw it in"] [-s "source"]`. It must finish in under 100 ms. Batch mode: `spell add -` reads `word<TAB>sentence<TAB>source` lines from stdin.
+- In the TUI: `:add word | sentence | source`, or `o` in the words list.
+- On save, look up offline the definition, the part of speech, and the British/American variant (see Data). If I captured an American spelling, say so in the command line and offer to save the British form instead.
+- `:test new` in the TUI, or `spell test --new` in a shell, runs a short session on today's captures: Study first, then Recall with my own captured sentence as the cloze. Captures also join the next practice queue automatically.
+
+## Writing and checking
+
+This is the everyday British-writing part of the app: three ways in, one check pass.
+
+1. **`:write [15m] [200w]`**: a full-screen vim editor for free writing. The timer and word target are optional, show only in the statusline, and never stop me.
+2. **`spell check <file>`** or **`spell check -`** (stdin): opens text I wrote elsewhere (an email draft, a note, a message) in the same editor with the check pass already run. `:w` writes back to the file like vim, keeping its line endings and final newline. For stdin, `:w <path>` saves it, or I can log errors and quit.
+3. **`spell try <word>`** (and `:try <word>`): a deliberate "is this right?" for one word I'm unsure of while writing elsewhere. I type my best attempt and get ✓ or ✗.
+   - ✗: show up to three British suggestions with one-line definitions. Pressing `1` to `3` logs my attempt against that word, with proof marks and labels, and adds it to practice. Any other key exits without logging.
+   - An American spelling: show the British form and log it as an Americanism.
+   - A real word that's a known homophone trap (such as "loose"): say so and show the alternatives with definitions.
+   - Correct tries are recorded but don't change scheduling.
+
+The check pass (`:check`; it also runs when `spell check` opens) flags:
+- words not in the British word list (SCOWL size 60, following the `spelling` option) or my personal dictionary;
+- Americanisms (via VarCon), with the British form;
+- listed homophone traps and one-word/two-word traps (alot, every day/everyday), for me to confirm.
+
+Flags are computed only when the pass runs, never live while I type; `:check` re-runs it after edits. Keys follow vim's spell commands: `]s` and `[s` move between flags, `z=` shows suggestions for the flag under the cursor, `zg` adds the word to my personal dictionary, and `zw` confirms an error and logs it. When logging, I type the correct form myself (production, not recognition), and it's saved with my attempt.
+
+- **Code vs prose:** never flag text in backticks or fenced code, identifier-shaped tokens (camelCase, snake_case, kebab-case, dotted paths), URLs, email addresses or file paths.
+- Save errors per 100 words for each writing session and each checked text. Over months, this is the honest measure of progress.
+
+## Slips (`:slips`): where I make mistakes and how to fix them
+
+One screen, navigable with vim keys:
+
+1. **Trend:** errors per 100 words by week (a text sparkline over the last 12 weeks), the size of my error log, and words fixed this month. A logged word counts as **fixed** once its last 3 attempts were right and its FSRS stability is at least 30 days. Fixed words drop out of the top of the log but stay in practice.
+2. **Top error labels** over 7 days, 30 days and all time (cycle with `Tab`), with counts.
+3. **Repeat offenders:** the words I miss most, my last wrong attempt beside the correct form, and whether a mnemonic exists.
+4. For the label under the cursor: its fix tip, the pattern pack that teaches it, and `Enter` to drill it now, using matching words from my error log and the packs.
+
+- When a word reaches 2 misses, prompt me in the command line (without blocking) to write a mnemonic or a say-it-as-spelt split (Wed-nes-day, bus-i-ness) with `gm`. After later misses, show the mnemonic on the card.
+- The error log is a SQL view over `attempts`: every word I've misspelt at least once.
+
+## The 14-day plan (optional)
+
+- `:plan start` begins the programme and `:plan stop` ends it early. Day N counts from the start; missing a day doesn't skip content. The statusline shows the day only while the plan runs.
+- `:plan` shows today's five blocks with ○ / ◐ / ● and the minutes spent: reviews 15–20, pattern of the day 20 (rule card, then look-cover-write-check on that day's pack), listening 20–25 (skipped while listening isn't built or no TTS engine is available), writing 15, log errors 5–10.
+- While a plan runs, the day's pack feeds practice and `new_per_day` rises to 15.
+- After day 14, show the comparison report and return to everyday mode. The pattern packs stay available with `:practice <pack>`.
+
+**`:test`:** the same 100 words every time (picked once with a stored seed, spread across categories), shown as Recall cards with audio when TTS is available, plus a 300-word writing task. The plan runs it on days 1, 7 and 14; afterwards I can retake it any time, for example monthly. The report compares every run: score per category, words fixed or regressed, errors per 100 words, and repeat errors.
+
+Repeat errors for a day = distinct words already in my error log before that day that I misspelt again that day.
+
+## Listening (optional, last milestone)
+
+- `:listen`: text-to-speech reads a sentence from pack sentences, my captured sentences, or a plain-text file (`:listen <file>`). I type it and press `Enter`, then see word-by-word proof marks. `zw` logs a missed word. In NORMAL, Space replays and `-`/`+` change the speed.
+- Save dictation accuracy (percentage of words correct) for the day.
+- TTS: espeak-ng `-v en-gb`, or Piper with an en_GB voice when installed. Call both as subprocesses, cache WAV files by hash, and play them with `pw-play` or `aplay`. If no engine is found, `:listen` explains how to install one. Nothing else in the app depends on audio.
+
+## Data
+
+- `$XDG_DATA_HOME/spell-ledger/ledger.db`, WAL mode. One file, so I can back it up with my own tools.
+- Suggested tables (adapt them if you have a good reason, and show me the schema in M0):
+  - `words`: headword, syllables, part of speech, definition, example, tip, mnemonic, tags (JSON), us_form, origin, captured_sentence, captured_source, created_at. A word that belongs to several packs is stored once with several tags.
+  - `cards`: FSRS state, due, stability, difficulty, mode, lapses, suspended.
+  - `reviews`.
+  - `attempts`: target, typed, correct, where (practice / try / write / check / listen / test), ops (JSON), labels (JSON), time.
+  - `writings`, `daily` (errors per 100, dictation accuracy, repeat errors, minutes per block), `tests`, `plan`, `user_dict`.
+  - `lex_defs`, `lex_variants`, `lex_wordlist` for imported dictionary data.
+  - `error_log` is a view, including whether each word is fixed.
+- **Dictionary data:** on first run, if `SPELL_DATA_DIR` is set (the Nix package sets it), import it automatically. Otherwise `spell data build <dir>` imports files I downloaded myself and prints the URLs and licences (Open English WordNet is CC-BY 4.0; SCOWL/VarCon have their own permissive licence). Show the attributions in `:help about`.
+- The built-in packs work without this data. `:check`, `spell try` and definitions for captured words need it, and the app says so plainly when it's missing.
+- `:export csv` and `:import csv` (word, definition, sentence, tip). `spell backup` writes a JSON backup.
+
+## Built-in packs (ship as data in `spell-core`)
+
+Every word needs syllables, a part of speech, a one-line definition in plain learner English, an original British example sentence (don't copy from dictionaries), a memory tip and tags. Aim for 15–20 words per pattern pack. Mark any word you add beyond my lists with `origin = "builtin-extended"`.
+
+**British forms** (the plan's days 2–6)
+- -our/-re: colour, behaviour, centre, metre; contrast humorous, glamorous. Extend: honour, favour, neighbour, labour, rumour, flavour, theatre, fibre, litre, sombre.
+- -ise/-yse: organise, realise, analyse; contrast size, prize, capsize. Extend: recognise, apologise, criticise, emphasise, summarise, paralyse, advertise, exercise, surprise, compromise.
+- Double L / single L: travelled, cancelled, jewellery; but enrol, fulfil, skilful. Extend: modelling, labelled, counsellor, fuelled, marvellous, traveller, instil, enrolment, fulfilment.
+- Noun/verb and -ence: practice/practise, licence/license, defence, offence. Extend: advice/advise, device/devise, pretence.
+- One-off British words: programme, cheque, tyre, grey, kerb, manoeuvre, aluminium, learnt, judgement. Extend: plough, mould, pyjamas, storey, sceptical, cosy, catalogue, ageing.
+
+**Spelling rules** (the plan's days 8–12)
+- Suffix rules: stopped, beginning, opening, making, noticeable. Extend: preferred, occurred, hoping, hopping, writing, written, manageable, argument, truly, changeable.
+- ie/ei and y→i: receive, believe, weird, seize, business, happily. Extend: ceiling, deceive, achieve, foreign, height, either, neither, beautiful, easily.
+- Unstressed vowels and -able/-ible: separate, definitely, necessary, relevant, independent. Extend: desperate, category, grammar, existence, dependent, irresistible, responsible, accessible, available, comfortable. Each needs a word-family hint (definite ← finite, relevant ← relate).
+- Double consonants and silent letters: accommodate, embarrass, occurrence, committee, receipt, rhythm, queue.
+- Homophones and one word vs two: affect/effect, lose/loose, its/it's, a lot, every day/everyday, maybe/may be. Extend: their/there/they're, principal/principle, stationary/stationery, complement/compliment, whose/who's, than/then. Always test these inside a cloze sentence, never bare.
+
+**Everyday traps:** definitely, separate, receive, believe, necessary, occurrence, accommodate, accommodation, embarrass, government, environment, February, Wednesday, Thursday, library, recommend, disappear, address, appointment, beginning, calendar, friend, interesting, language, restaurant, receipt, souvenir, vegetable, tomorrow, weird, until, successful, truly, significantly, immediately, probably, different, experience, especially, knowledge.
+
+**Double and silent letters:** committee, occasion, unnecessary, success, possession, millennium, parallel, colleague, Wednesday, island, listen, castle, honest, doubt, debt, answer, autumn, psychology, foreign, rhythm, mischievous.
+
+**Work, study and formal writing:** achievement, analysis, approximately, argument, available, business, category, competitive, consequence, development, efficient, equipment, explanation, guarantee, independent, maintenance, opportunity, permanent, privilege, professional, questionnaire, schedule, temperature, thorough, responsibility, advertisement, conference, convenient, department, laboratory, consequently, furthermore, therefore, beneficial, disadvantage, individual, society, unemployment, technology, pollution.
+
+**Error log seed:** outline (attempt: "out line", label: word boundary).
+
+## How to work
+
+Build in milestones, in order. After each one:
+1. Run `cargo nextest run`, `cargo clippy -- -D warnings` and `nix build`.
+2. Run the TUI in a real terminal and try the new flow yourself.
+3. Stop and give me a short reading guide: files added or changed, the 3 to 5 key types and functions, the order to read them in, and anything you couldn't verify.
+
+Milestones:
+- **M0 Skeleton:** workspace, flake, migrations, config loading, statusline, command line, `:help`, `:q`, cursor shapes, themes. Write a short `CLAUDE.md` holding the conventions from this file and a pointer to `SPEC.md`.
+- **M1 Vim input:** edtui spike, the `Editor` wrapper, the answer box, the keymap (leader, timeout, showcmd), and the command line with completion and history. Tests for keymap parsing.
+- **M2 Practice (MVP):** built-in packs, FSRS, the three card modes, alignment with proof marks, labels and retype, sessions with the summary and backlog cap, the error log seeded with "outline", and the zero-input start with the first-run hint. Listen mode and the speak keys wait for M7; until then the speak keys say "No text-to-speech set up yet". After M2 I should be able to use it every day.
+- **M3 Capture:** `spell add`, `:add`, `:test new`, the `spell-data` Nix package, dictionary import, definitions and variants.
+- **M4 Writing and checking:** `:write`, `:check`, `spell check`, `spell try`, suggestions, code-vs-prose detection, errors per 100 words.
+- **M5 Slips:** trend, labels, repeat offenders, fixed words, drill-by-label, mnemonic prompt.
+- **M6 Plan and tests:** the optional 14-day plan, `:test` and its report, CSV import/export, backup.
+- **M7 Listening** (optional): the TTS module, Listen card mode, the speak keys, `:listen`, and audio in `:test`.
+
+Don't build these unless I ask: an FSRS optimiser, Anki .apkg export, Wiktionary/IPA import, Kokoro TTS, user-supplied audio files, a Home Manager module, Lua word packs, mouse support, an exam mode (IELTS Task 1/2 timers, letter-by-letter listening), a Neovim plugin, sync between machines.
+
+Testing: unit-test the alignment, labels, suggestion ranking, FSRS rating mapping, scheduling round-trips, session building (backlog cap and ordering), the tokeniser and code detection, the errors-per-100 maths, the fixed-word rule, and test-list determinism. Snapshot-test the key screens with ratatui's `TestBackend` and `insta`.
+
+Start with M0.

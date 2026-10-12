@@ -1,0 +1,219 @@
+//! The ledger: one SQLite file holding everything I've practised and written.
+
+mod migrations;
+
+use std::path::Path;
+
+use rusqlite::Connection;
+
+pub use migrations::{SCHEMA_VERSION, schema_version};
+
+#[derive(Debug, thiserror::Error)]
+pub enum DbError {
+    #[error("could not create {path}: {source}")]
+    CreateDir {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error(
+        "the ledger uses schema version {found}, but this build only knows up to {supported}; \
+         update spell before opening it"
+    )]
+    TooNew { found: u32, supported: u32 },
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+/// An open, migrated ledger.
+pub struct Ledger {
+    conn: Connection,
+    first_run: bool,
+}
+
+impl Ledger {
+    /// Opens (or creates) the ledger file, creating its directory if needed, and migrates it.
+    pub fn open(path: &Path) -> Result<Ledger, DbError> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|source| DbError::CreateDir {
+                path: dir.display().to_string(),
+                source,
+            })?;
+        }
+        let conn = Connection::open(path)?;
+        // WAL lets `spell add` write from another shell while the TUI has the file open.
+        // journal_mode is stored in the file, so this only does work the first time.
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Ledger::setup(conn)
+    }
+
+    /// A throwaway ledger for tests.
+    pub fn open_in_memory() -> Result<Ledger, DbError> {
+        Ledger::setup(Connection::open_in_memory()?)
+    }
+
+    fn setup(mut conn: Connection) -> Result<Ledger, DbError> {
+        // Both settings are per connection, so they're set on every open.
+        conn.pragma_update(None, "foreign_keys", true)?;
+        // Wait up to 5 s for a writer in another process instead of failing at once.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let start = migrations::migrate(&mut conn)?;
+        Ok(Ledger {
+            conn,
+            first_run: start == 0,
+        })
+    }
+
+    /// True when this open created the schema, which means the ledger is brand new.
+    pub fn first_run(&self) -> bool {
+        self.first_run
+    }
+
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unique path under the system temp dir; tests clean up after themselves.
+    fn temp_db(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir()
+            .join(format!("spell-core-test-{}-{name}", std::process::id()))
+            .join("ledger.db")
+    }
+
+    #[test]
+    fn open_creates_the_directory_and_uses_wal() {
+        let path = temp_db("wal");
+        let ledger = Ledger::open(&path).unwrap();
+        assert!(ledger.first_run());
+        let mode: String = ledger
+            .conn()
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        drop(ledger);
+
+        let again = Ledger::open(&path).unwrap();
+        assert!(!again.first_run(), "second open is not a first run");
+        drop(again);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn foreign_keys_are_enforced() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let err = ledger
+            .conn()
+            .execute("INSERT INTO cards (word_id) VALUES (999)", [])
+            .unwrap_err();
+        assert!(err.to_string().contains("FOREIGN KEY"), "{err}");
+    }
+
+    // The error log view and the "fixed" rule.
+
+    fn add_word(ledger: &Ledger, headword: &str, stability: Option<f64>) -> i64 {
+        let conn = ledger.conn();
+        conn.execute(
+            "INSERT INTO words (headword, origin, created_at) VALUES (?1, 'builtin', 0)",
+            [headword],
+        )
+        .unwrap();
+        let id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO cards (word_id, state, stability) VALUES (?1, 'review', ?2)",
+            rusqlite::params![id, stability],
+        )
+        .unwrap();
+        id
+    }
+
+    fn attempt(ledger: &Ledger, word_id: i64, typed: &str, correct: bool, counted: bool, at: i64) {
+        ledger
+            .conn()
+            .execute(
+                "INSERT INTO attempts (word_id, target, typed, correct, context, counted, at)
+                 VALUES (?1, (SELECT headword FROM words WHERE id = ?1), ?2, ?3, 'practice', ?4, ?5)",
+                rusqlite::params![word_id, typed, correct, counted, at],
+            )
+            .unwrap();
+    }
+
+    /// (misses, last_wrong, fixed) for a word, or None if it's not in the log.
+    fn log_row(ledger: &Ledger, word_id: i64) -> Option<(i64, String, bool)> {
+        ledger
+            .conn()
+            .query_row(
+                "SELECT misses, last_wrong, fixed FROM error_log WHERE word_id = ?1",
+                [word_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok()
+    }
+
+    #[test]
+    fn words_never_missed_are_not_in_the_log() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let id = add_word(&ledger, "castle", Some(40.0));
+        attempt(&ledger, id, "castle", true, true, 1);
+        assert_eq!(log_row(&ledger, id), None);
+    }
+
+    #[test]
+    fn a_miss_puts_the_word_in_the_log_with_the_last_wrong_spelling() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let id = add_word(&ledger, "separate", Some(1.0));
+        attempt(&ledger, id, "seperate", false, true, 1);
+        attempt(&ledger, id, "separete", false, true, 2);
+        assert_eq!(log_row(&ledger, id), Some((2, "separete".into(), false)));
+    }
+
+    #[test]
+    fn fixed_needs_three_right_in_a_row_and_thirty_days_stability() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let fixed = add_word(&ledger, "definitely", Some(30.0));
+        let weak = add_word(&ledger, "necessary", Some(29.9));
+        let short = add_word(&ledger, "rhythm", Some(45.0));
+        for id in [fixed, weak, short] {
+            attempt(&ledger, id, "x", false, true, 1);
+            attempt(&ledger, id, "ok", true, true, 2);
+            attempt(&ledger, id, "ok", true, true, 3);
+        }
+        attempt(&ledger, fixed, "ok", true, true, 4);
+        attempt(&ledger, weak, "ok", true, true, 4);
+        assert!(log_row(&ledger, fixed).unwrap().2, "3 right, stability 30");
+        assert!(!log_row(&ledger, weak).unwrap().2, "stability below 30");
+        assert!(
+            !log_row(&ledger, short).unwrap().2,
+            "only 2 right since the miss"
+        );
+    }
+
+    #[test]
+    fn a_new_miss_unfixes_a_word() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let id = add_word(&ledger, "rhythm", Some(60.0));
+        attempt(&ledger, id, "rythm", false, true, 1);
+        for at in 2..=4 {
+            attempt(&ledger, id, "rhythm", true, true, at);
+        }
+        assert!(log_row(&ledger, id).unwrap().2);
+        attempt(&ledger, id, "rythym", false, true, 5);
+        assert_eq!(log_row(&ledger, id), Some((2, "rythym".into(), false)));
+    }
+
+    #[test]
+    fn repeats_within_a_session_are_ignored() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let id = add_word(&ledger, "weird", Some(40.0));
+        attempt(&ledger, id, "wierd", false, true, 1);
+        // Same-session repeats: neither the miss nor the passes count.
+        attempt(&ledger, id, "wierd", false, false, 2);
+        for at in 3..=5 {
+            attempt(&ledger, id, "weird", true, false, at);
+        }
+        assert_eq!(log_row(&ledger, id), Some((1, "wierd".into(), false)));
+    }
+}

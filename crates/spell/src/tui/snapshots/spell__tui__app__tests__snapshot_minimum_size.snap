@@ -1,0 +1,20 @@
+---
+source: crates/spell/src/tui/app.rs
+expression: "screen(&mut app, MIN_WIDTH, MIN_HEIGHT)"
+---
+"                                                            "
+"   Practice arrives in M2. This is a stand-in answer box.   "
+"                                                            "
+"   ▏▏                                                       "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+" INSERT │ practice │ due 0 · new 0 │ ✗ 0 │ 0/7d             "
+"Type the word, Enter · Esc: vim keys · :help                "

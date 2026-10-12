@@ -1,0 +1,492 @@
+//! `:help` and `?`: a scrollable page generated from the live command table, keymap
+//! and options, so it never goes out of date.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+use spell_core::options::{OPTIONS, Options};
+use spell_core::paths::Paths;
+
+use super::commands::COMMANDS;
+use super::keys::{Context, Keymap};
+use super::theme::Theme;
+
+/// Width of the key column. Longer keys push their description to the next line.
+const KEY_WIDTH: usize = 22;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HelpLine {
+    Blank,
+    Heading(String),
+    /// A dim sub-heading or aside.
+    Note(String),
+    Text(String),
+    Entry {
+        keys: String,
+        desc: String,
+    },
+}
+
+impl HelpLine {
+    /// The words `/` searches.
+    fn plain(&self) -> String {
+        match self {
+            HelpLine::Blank => String::new(),
+            HelpLine::Heading(s) | HelpLine::Note(s) | HelpLine::Text(s) => s.clone(),
+            HelpLine::Entry { keys, desc } => format!("{keys} {desc}"),
+        }
+    }
+}
+
+/// The help text as logical lines, plus where each topic starts.
+pub struct HelpDoc {
+    lines: Vec<HelpLine>,
+    topics: Vec<(String, usize)>,
+}
+
+impl HelpDoc {
+    pub fn build(keymap: &Keymap, options: &Options, paths: &Paths) -> HelpDoc {
+        let mut doc = HelpDoc {
+            lines: Vec::new(),
+            topics: Vec::new(),
+        };
+        let entry = |keys: &str, desc: &str| HelpLine::Entry {
+            keys: keys.to_string(),
+            desc: desc.to_string(),
+        };
+
+        doc.lines.push(HelpLine::Heading(
+            "Spell Ledger help · q closes · / searches".into(),
+        ));
+        doc.lines.push(HelpLine::Blank);
+
+        doc.topic("start");
+        doc.lines.push(HelpLine::Heading("Start here".into()));
+        doc.lines.extend([
+            entry("letters, Enter", "type the word, then Enter to answer"),
+            entry("Backspace", "fix a letter; fixing before Enter is free"),
+            entry("Esc", "vim keys (NORMAL mode); i to type again"),
+            entry(":q Enter", "quit; every answer is already saved"),
+            entry("? or :help", "this help"),
+            HelpLine::Blank,
+        ]);
+
+        doc.topic("commands");
+        doc.lines.push(HelpLine::Heading("Commands".into()));
+        for c in COMMANDS {
+            doc.topic(c.name);
+            let keys = if c.args.is_empty() {
+                format!(":{}", c.name)
+            } else {
+                format!(":{} {}", c.name, c.args)
+            };
+            doc.lines.push(entry(&keys, c.summary));
+        }
+        doc.lines.push(HelpLine::Note(
+            "Any unique prefix works: :h is :help, :q is :quit.".into(),
+        ));
+        doc.lines.push(HelpLine::Blank);
+
+        doc.topic("keys");
+        doc.lines.push(HelpLine::Heading("Keys".into()));
+        for context in [Context::Answer, Context::Help] {
+            doc.lines.push(HelpLine::Note(context.title().into()));
+            for (keys, desc) in keymap.help_rows(context) {
+                doc.lines.push(entry(&keys, desc));
+            }
+        }
+        doc.lines.push(HelpLine::Note("Everywhere".into()));
+        doc.lines.extend([
+            entry("Esc Ctrl-[", "back to NORMAL"),
+            entry("Ctrl-c", "quit at any time"),
+            HelpLine::Blank,
+        ]);
+
+        doc.topic("options");
+        doc.lines.push(HelpLine::Heading("Options".into()));
+        doc.lines.push(HelpLine::Note(
+            "Set in init.lua (s.opt.name = value) or for this session with :set name=value.".into(),
+        ));
+        for info in OPTIONS {
+            doc.topic(info.name);
+            let value = options.get(info.name).unwrap_or_default();
+            doc.lines.push(entry(
+                &format!("{} = {value}", info.name),
+                &format!("{}; {}", info.summary, info.expected),
+            ));
+        }
+        doc.lines.push(HelpLine::Blank);
+
+        doc.topic("about");
+        doc.lines.push(HelpLine::Heading("About".into()));
+        doc.lines.extend([
+            HelpLine::Text(format!(
+                "Spell Ledger {}. Offline and private: nothing leaves this machine.",
+                env!("CARGO_PKG_VERSION")
+            )),
+            entry("ledger", &paths.db_file.display().to_string()),
+            entry(
+                "config",
+                &if paths.config_file.exists() {
+                    paths.config_file.display().to_string()
+                } else {
+                    format!("{} (none yet)", paths.config_file.display())
+                },
+            ),
+            HelpLine::Blank,
+            HelpLine::Note("Dictionary data (imported from M3 on), with thanks:".into()),
+            HelpLine::Text(
+                "SCOWL and VarCon, © Kevin Atkinson, under their own permissive licence.".into(),
+            ),
+            HelpLine::Text(
+                "Open English WordNet, © its contributors, CC BY 4.0, https://en-word.net".into(),
+            ),
+        ]);
+        doc
+    }
+
+    /// Marks the next line as the start of `name`.
+    fn topic(&mut self, name: &str) {
+        self.topics.push((name.to_string(), self.lines.len()));
+    }
+
+    /// The line where a topic starts: an exact name, else the first topic it prefixes.
+    fn find_topic(&self, query: &str) -> Option<usize> {
+        let exact = self.topics.iter().find(|(name, _)| name == query);
+        exact
+            .or_else(|| self.topics.iter().find(|(name, _)| name.starts_with(query)))
+            .map(|&(_, line)| line)
+    }
+}
+
+/// The open help page: the document and how far it's scrolled.
+pub struct HelpView {
+    doc: HelpDoc,
+    /// First visible row, in wrapped rows.
+    top: usize,
+    /// The logical line the last search or topic jump landed on.
+    marked: Option<usize>,
+    /// Size of the last render. Scrolling needs it; it's 0×0 until the first frame.
+    width: usize,
+    height: usize,
+}
+
+pub enum SearchResult {
+    Found,
+    Wrapped,
+    NotFound,
+}
+
+impl HelpView {
+    pub fn new(doc: HelpDoc) -> HelpView {
+        HelpView {
+            doc,
+            top: 0,
+            marked: None,
+            width: 0,
+            height: 0,
+        }
+    }
+
+    /// Swaps in a rebuilt document (after `:set`), keeping the scroll position.
+    pub fn replace_doc(&mut self, doc: HelpDoc) {
+        self.doc = doc;
+        self.marked = None;
+        self.top = self.top.min(self.max_top());
+    }
+
+    /// Jumps to a topic. Returns false if there's no such topic.
+    pub fn open_topic(&mut self, topic: &str) -> bool {
+        match self.doc.find_topic(topic) {
+            Some(line) => {
+                self.jump_to(line);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn scroll_by(&mut self, delta: isize) {
+        let top = self.top.saturating_add_signed(delta);
+        self.top = top.min(self.max_top());
+    }
+
+    pub fn half_page(&self) -> isize {
+        (self.height / 2).max(1) as isize
+    }
+
+    pub fn scroll_to_top(&mut self) {
+        self.top = 0;
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.top = self.max_top();
+    }
+
+    /// Searches for `query` (case-insensitive), wrapping round the end like vim.
+    /// Starts after the last match, or at the top of the screen the first time.
+    pub fn search(&mut self, query: &str, forward: bool) -> SearchResult {
+        let query = query.to_lowercase();
+        let n = self.doc.lines.len();
+        let (start, skip_start) = match self.marked {
+            Some(line) => (line, true),
+            None => (self.top_line(), false),
+        };
+        // After a match, step past it; the last step (k == n) comes back round to it,
+        // so a single match is found again, as in vim.
+        let steps = if skip_start { 1..=n } else { 0..=n - 1 };
+        for k in steps {
+            let i = if forward {
+                (start + k) % n
+            } else {
+                (start + n - k) % n
+            };
+            if self.doc.lines[i].plain().to_lowercase().contains(&query) {
+                let wrapped = k == n || if forward { i < start } else { i > start };
+                self.jump_to(i);
+                return if wrapped {
+                    SearchResult::Wrapped
+                } else {
+                    SearchResult::Found
+                };
+            }
+        }
+        SearchResult::NotFound
+    }
+
+    /// The logical line shown in the first visible row.
+    fn top_line(&self) -> usize {
+        let rows = self.rows(self.render_width());
+        rows.get(self.top).map_or(0, |row| row.line)
+    }
+
+    /// The first visible row and the total, for the statusline (`help 12/80`).
+    pub fn position(&self) -> (usize, usize) {
+        let rows = self.rows(self.render_width());
+        (self.top + 1, rows.len())
+    }
+
+    pub fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        self.width = area.width as usize;
+        self.height = area.height as usize;
+        self.top = self.top.min(self.max_top());
+        let rows = self.rows(self.width);
+        let visible: Vec<Line> = rows
+            .into_iter()
+            .skip(self.top)
+            .take(self.height)
+            .map(|row| row.styled(theme, self.marked))
+            .collect();
+        Paragraph::new(visible).style(theme.text).render(area, buf);
+    }
+
+    fn jump_to(&mut self, line: usize) {
+        self.marked = Some(line);
+        let rows = self.rows(self.render_width());
+        let row = rows.iter().position(|r| r.line == line).unwrap_or(0);
+        self.top = row.min(self.max_top());
+    }
+
+    fn max_top(&self) -> usize {
+        let rows = self.rows(self.render_width()).len();
+        rows.saturating_sub(self.height.max(1))
+    }
+
+    /// Before the first frame there's no width; lay out as if 72 columns wide.
+    fn render_width(&self) -> usize {
+        if self.width == 0 { 72 } else { self.width }
+    }
+
+    /// Lays the logical lines out as screen rows, wrapping long ones at word breaks.
+    fn rows(&self, width: usize) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for (line_no, line) in self.doc.lines.iter().enumerate() {
+            let mut push = |kind, indent: usize, text: String| {
+                rows.push(Row {
+                    line: line_no,
+                    kind,
+                    indent,
+                    text,
+                })
+            };
+            match line {
+                HelpLine::Blank => push(RowKind::Text, 0, String::new()),
+                HelpLine::Heading(s) => push(RowKind::Heading, 0, s.clone()),
+                HelpLine::Note(s) => {
+                    for part in wrap(s, width.saturating_sub(2)) {
+                        push(RowKind::Note, 2, part);
+                    }
+                }
+                HelpLine::Text(s) => {
+                    for part in wrap(s, width.saturating_sub(2)) {
+                        push(RowKind::Text, 2, part);
+                    }
+                }
+                HelpLine::Entry { keys, desc } => {
+                    let desc_width = width.saturating_sub(KEY_WIDTH);
+                    let parts = wrap(desc, desc_width);
+                    if keys.chars().count() + 4 > KEY_WIDTH {
+                        // Keys too long for the column: description below.
+                        push(RowKind::Keys(keys.clone()), 2, String::new());
+                        for part in parts {
+                            push(RowKind::Text, KEY_WIDTH, part);
+                        }
+                    } else {
+                        let mut parts = parts.into_iter();
+                        let first = parts.next().unwrap_or_default();
+                        push(RowKind::Keys(keys.clone()), 2, first);
+                        for part in parts {
+                            push(RowKind::Text, KEY_WIDTH, part);
+                        }
+                    }
+                }
+            }
+        }
+        rows
+    }
+}
+
+#[derive(Clone, Debug)]
+enum RowKind {
+    Heading,
+    Note,
+    Text,
+    /// An entry's first row: keys in the key column, `text` after it.
+    Keys(String),
+}
+
+/// One screen row of help.
+#[derive(Clone, Debug)]
+struct Row {
+    /// The logical line this row belongs to.
+    line: usize,
+    kind: RowKind,
+    indent: usize,
+    text: String,
+}
+
+impl Row {
+    fn styled(self, theme: &Theme, marked: Option<usize>) -> Line<'static> {
+        let pad = " ".repeat(self.indent);
+        let mut line = match self.kind {
+            RowKind::Heading => Line::from(Span::styled(self.text, theme.heading)),
+            RowKind::Note => Line::from(vec![pad.into(), Span::styled(self.text, theme.dim)]),
+            RowKind::Text => Line::from(vec![pad.into(), self.text.into()]),
+            RowKind::Keys(keys) => {
+                let used = self.indent + keys.chars().count();
+                let gap = " ".repeat(KEY_WIDTH.saturating_sub(used).max(2));
+                Line::from(vec![
+                    pad.into(),
+                    Span::styled(keys, theme.key),
+                    gap.into(),
+                    self.text.into(),
+                ])
+            }
+        };
+        if marked == Some(self.line) {
+            line = line.patch_style(theme.search_match);
+        }
+        line
+    }
+}
+
+/// Greedy word wrap by character count. Help text is plain ASCII plus a few
+/// single-width symbols (· ← ↓), so characters and columns agree.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(10);
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ') {
+        let needed = if line.is_empty() {
+            word.chars().count()
+        } else {
+            line.chars().count() + 1 + word.chars().count()
+        };
+        if needed > width && !line.is_empty() {
+            out.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    out.push(line);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn doc() -> HelpDoc {
+        let paths = Paths {
+            config_file: PathBuf::from("/home/me/.config/spell-ledger/init.lua"),
+            db_file: PathBuf::from("/home/me/.local/share/spell-ledger/ledger.db"),
+        };
+        HelpDoc::build(&Keymap::default(), &Options::default(), &paths)
+    }
+
+    #[test]
+    fn help_lists_every_command_and_option() {
+        let text: Vec<String> = doc().lines.iter().map(HelpLine::plain).collect();
+        let all = text.join("\n");
+        for c in COMMANDS {
+            assert!(all.contains(&format!(":{}", c.name)), "missing :{}", c.name);
+        }
+        for o in OPTIONS {
+            assert!(
+                all.contains(&format!("{} = ", o.name)),
+                "missing {}",
+                o.name
+            );
+        }
+    }
+
+    #[test]
+    fn topics_resolve_by_name_and_prefix() {
+        let d = doc();
+        let about = d.find_topic("about").unwrap();
+        assert_eq!(d.lines[about], HelpLine::Heading("About".into()));
+        let set = d.find_topic("se").unwrap();
+        assert!(d.lines[set].plain().starts_with(":set"));
+        assert_eq!(d.find_topic("nonsense"), None);
+    }
+
+    #[test]
+    fn search_wraps_round() {
+        let mut view = HelpView::new(doc());
+        // "WordNet" appears once, near the end.
+        assert!(matches!(view.search("wordnet", true), SearchResult::Found));
+        assert!(matches!(
+            view.search("WordNet", true),
+            SearchResult::Wrapped
+        ));
+        // "quit" appears several times; searching on eventually wraps to the first.
+        let mut wrapped = false;
+        for _ in 0..10 {
+            if matches!(view.search("quit", true), SearchResult::Wrapped) {
+                wrapped = true;
+                break;
+            }
+        }
+        assert!(wrapped);
+        assert!(matches!(view.search("zzzz", true), SearchResult::NotFound));
+    }
+
+    #[test]
+    fn backward_search_goes_up() {
+        let mut view = HelpView::new(doc());
+        assert!(view.open_topic("about"));
+        let about = view.marked.unwrap();
+        assert!(matches!(view.search("quit", false), SearchResult::Found));
+        assert!(view.marked.unwrap() < about);
+    }
+
+    #[test]
+    fn wrap_breaks_at_spaces() {
+        assert_eq!(wrap("one two three four", 10), ["one two", "three four"]);
+        assert_eq!(wrap("", 10), [""]);
+    }
+}

@@ -1,0 +1,5 @@
+/target
+/result*
+# insta writes these for snapshots awaiting review
+*.snap.new
+*.pending-snap
