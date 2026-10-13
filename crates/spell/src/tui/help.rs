@@ -179,13 +179,26 @@ impl HelpDoc {
                     format!("{} (none yet)", paths.config_file.display())
                 },
             ),
+            entry(
+                "dictionary",
+                &if paths.lex_file.exists() {
+                    paths.lex_file.display().to_string()
+                } else {
+                    format!("{} (none: see `spell data`)", paths.lex_file.display())
+                },
+            ),
             HelpLine::Blank,
-            HelpLine::Note("Dictionary data (imported from M3 on), with thanks:".into()),
+            HelpLine::Note("The dictionary data, with thanks:".into()),
             HelpLine::Text(
-                "SCOWL and VarCon, © Kevin Atkinson, under their own permissive licence.".into(),
+                "Hunspell en_GB word lists (SCOWL) and VarCon, © Kevin Atkinson and others, \
+                 under their own permissive licences."
+                    .into(),
             ),
             HelpLine::Text(
                 "Open English WordNet, © its contributors, CC BY 4.0, https://en-word.net".into(),
+            ),
+            HelpLine::Text(
+                "British hyphenation patterns from LibreOffice's dictionaries, MPL-2.0.".into(),
             ),
         ]);
         doc
@@ -522,6 +535,8 @@ mod tests {
             config_file: PathBuf::from("/home/me/.config/spell-ledger/init.lua"),
             db_file: PathBuf::from("/home/me/.local/share/spell-ledger/ledger.db"),
             history_file: PathBuf::from("/nonexistent/history"),
+            lex_file: PathBuf::from("/nonexistent/lex.db"),
+            built_lex_file: PathBuf::from("/nonexistent/lex.db"),
         };
         HelpDoc::build(
             &Keymap::default(),

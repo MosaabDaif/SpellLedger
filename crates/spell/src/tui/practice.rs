@@ -13,6 +13,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use spell_core::cloze;
 use spell_core::grade::Verdict;
+use spell_core::homophones;
 use spell_core::labels::Label;
 use spell_core::practice::{
     Card, Mode, Outcome, Selection, Session, Show, Showing, Summary, Unrated,
@@ -131,11 +132,11 @@ impl Screen {
             Screen::Look(shown) => look(&mut v, shown),
             Screen::Answer(shown) => answer(&mut v, shown),
             Screen::Retype {
+                shown,
                 outcome,
                 covered,
                 looking,
-                ..
-            } => retype(&mut v, outcome, *covered, *looking),
+            } => retype(&mut v, &shown.card.headword, outcome, *covered, *looking),
             Screen::Result {
                 shown,
                 outcome,
@@ -184,9 +185,9 @@ fn look(v: &mut Lines, shown: &Shown) {
     v.text(&pos_definition(card), v.theme.text);
     v.blank();
     tip_and_mnemonic(v, card);
-    if let Some(example) = &card.example {
+    if let Some(sentence) = card.sentence() {
         v.blank();
-        v.text(example, v.theme.text);
+        v.text(sentence, v.theme.text);
     }
     v.blank();
     v.text("Enter: cover it and type it from memory", v.theme.dim);
@@ -213,9 +214,8 @@ fn answer(v: &mut Lines, shown: &Shown) {
     }
     if shown.mode == Mode::Recall
         && let Some(sentence) = card
-            .example
-            .as_deref()
-            .and_then(|e| cloze::cloze(e, &card.headword))
+            .sentence()
+            .and_then(|s| cloze::cloze(s, &card.headword))
     {
         v.blank();
         v.text(&sentence, v.theme.text);
@@ -227,14 +227,14 @@ fn answer(v: &mut Lines, shown: &Shown) {
     v.answer_box();
 }
 
-fn retype(v: &mut Lines, outcome: &Outcome, covered: bool, looking: bool) {
+fn retype(v: &mut Lines, word: &str, outcome: &Outcome, covered: bool, looking: bool) {
     v.mark("✗", "not quite", v.theme.error);
     v.blank();
     if !covered || looking {
         proof_marks(v, outcome);
         v.blank();
     }
-    labels(v, &outcome.labels);
+    labels(v, &outcome.labels, &outcome.typed, word);
     v.blank();
     if looking {
         v.text(
@@ -393,10 +393,16 @@ fn proof_marks(v: &mut Lines, outcome: &Outcome) {
     ]));
 }
 
-fn labels(v: &mut Lines, labels: &[Label]) {
+/// Each label with its fix tip. A homophone slip between a pair like kerb/curb gets
+/// the tip that tells them apart by meaning.
+fn labels(v: &mut Lines, labels: &[Label], typed: &str, word: &str) {
     for label in labels {
         let info = label.info();
-        v.text(&format!("{}: {}", info.name, info.tip), v.theme.text);
+        let tip = match label {
+            Label::Homophone => homophones::meaning_tip(typed, word).unwrap_or(info.tip),
+            _ => info.tip,
+        };
+        v.text(&format!("{}: {tip}", info.name), v.theme.text);
     }
 }
 

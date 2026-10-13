@@ -32,6 +32,9 @@ pub enum Selection {
     Daily,
     /// One pack, by slug (`:practice our-re`). Not limited by `new_per_day`.
     Pack(String),
+    /// The words I captured in a time span, oldest first: `:practice new` passes
+    /// today's bounds. Not limited by `new_per_day`.
+    Captured { from: i64, to: i64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +74,16 @@ pub fn build(
     let pack = match selection {
         Selection::Daily => None,
         Selection::Pack(slug) => Some(slug.as_str()),
+        Selection::Captured { from, to } => {
+            return Ok(Batch {
+                words: captured(conn, *from, *to)?
+                    .into_iter()
+                    .filter(|id| !seen.contains(id))
+                    .take(size)
+                    .collect(),
+                weakest: false,
+            });
+        }
     };
     let all = candidates(conn, today, pack)?;
     let mut cards: Vec<&Candidate> = all.iter().filter(|c| !seen.contains(&c.word_id)).collect();
@@ -88,7 +101,7 @@ pub fn build(
         .collect();
     let new_allowed = match selection {
         Selection::Daily => new_left(conn, today, limits.new_per_day)?,
-        Selection::Pack(_) => size,
+        Selection::Pack(_) | Selection::Captured { .. } => size,
     };
     let room = size.saturating_sub(words.len()).min(new_allowed);
     words.extend(
@@ -100,7 +113,7 @@ pub fn build(
 
     match selection {
         // A pack drill fills up with the pack's other words, weakest first.
-        Selection::Pack(_) => {
+        Selection::Pack(_) | Selection::Captured { .. } => {
             let room = size.saturating_sub(words.len());
             words.extend(
                 cards
@@ -131,6 +144,17 @@ pub fn build(
             weakest: false,
         }),
     }
+}
+
+/// Words captured from `from` (inclusive) to `to` (exclusive), oldest first.
+pub fn captured(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT w.id FROM words w JOIN cards c ON c.word_id = w.id
+         WHERE w.deleted_at IS NULL AND c.suspended = 0
+           AND w.captured_at >= ?1 AND w.captured_at < ?2
+         ORDER BY w.captured_at, w.id",
+    )?;
+    stmt.query_map(params![from, to], |r| r.get(0))?.collect()
 }
 
 /// New words I may still start today: `new_per_day` minus those already started.
@@ -189,7 +213,7 @@ fn urgency(stability: Option<f64>, last_review: Option<Date>, today: Date) -> f6
 /// words I added, then the built-in packs in order.
 fn new_words(conn: &Connection, pack: Option<&str>) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare(
-        "SELECT w.id, w.headword, w.origin, COALESCE(w.captured_at, w.created_at)
+        "SELECT w.id, w.headword, w.origin, w.captured_at, w.created_at
          FROM cards c JOIN words w ON w.id = c.word_id
          WHERE w.deleted_at IS NULL AND c.suspended = 0
            AND c.stability IS NULL AND c.due_day IS NULL
@@ -207,9 +231,13 @@ fn new_words(conn: &Connection, pack: Option<&str>) -> rusqlite::Result<Vec<i64>
             let id: i64 = r.get(0)?;
             let headword: String = r.get(1)?;
             let origin: String = r.get(2)?;
-            let at: i64 = r.get(3)?;
+            let captured_at: Option<i64> = r.get(3)?;
+            let at: i64 = r.get(4)?;
+            // Anything I captured comes first, even a built-in word I met while reading.
+            if let Some(captured_at) = captured_at {
+                return Ok((0, captured_at, id));
+            }
             Ok(match origin.as_str() {
-                "capture" => (0, at, id),
                 o if o.starts_with("builtin") => match position.get(headword.as_str()) {
                     Some(&i) => (2, i as i64, id),
                     None => (3, at, id),
@@ -368,6 +396,46 @@ mod tests {
         assert_eq!(
             f.build(limits(20, 10), &Selection::Daily, &[]).words,
             vec![captured, builtin]
+        );
+    }
+
+    #[test]
+    fn practice_new_takes_todays_captures_oldest_first() {
+        let f = Fixture::new();
+        let builtin = f.word("separate", "builtin", "[]");
+        let captured = f.word("ephemeral", "capture", "[]");
+        let yesterday = f.word("lucid", "capture", "[]");
+        let conn = f.ledger.conn();
+        for (id, at) in [(builtin, 200), (captured, 100), (yesterday, 10)] {
+            conn.execute(
+                "UPDATE words SET captured_at = ?2 WHERE id = ?1",
+                params![id, at],
+            )
+            .unwrap();
+        }
+        let today = Selection::Captured { from: 50, to: 300 };
+        assert_eq!(
+            f.build(limits(20, 0), &today, &[]).words,
+            vec![captured, builtin]
+        );
+        assert!(
+            f.build(
+                limits(20, 0),
+                &Selection::Captured { from: 300, to: 400 },
+                &[]
+            )
+            .words
+            .is_empty()
+        );
+        assert_eq!(
+            f.build(limits(20, 0), &today, &[captured]).words,
+            vec![builtin],
+            "Enter after the summary moves on: it doesn't repeat"
+        );
+        assert!(
+            f.build(limits(20, 0), &today, &[captured, builtin])
+                .words
+                .is_empty()
         );
     }
 

@@ -34,7 +34,7 @@
             root = ./.;
             fileset = lib.fileset.unions [
               (craneLib.fileset.commonCargoSources ./.)
-              (lib.fileset.fileFilter (file: file.hasExt "sql" || file.hasExt "snap" || file.hasExt "pack") ./crates)
+              (lib.fileset.fileFilter (file: file.hasExt "sql" || file.hasExt "snap" || file.hasExt "pack" || file.hasExt "dic") ./crates)
             ];
           };
 
@@ -58,6 +58,43 @@
               meta.mainProgram = "spell";
             }
           );
+
+          # Open English WordNet, pinned. Unpacked at build time: the app has no gzip.
+          wordnet = pkgs.fetchurl {
+            url = "https://github.com/globalwordnet/english-wordnet/releases/download/2025-edition/english-wordnet-2025.xml.gz";
+            hash = "sha256-nKbR3Ldfgi/dZmF/fZ2kgUKs443VRNatXi/soWdK0/4=";
+          };
+
+          # lex.db, the dictionary data, built from its sources by `spell data build`:
+          # the British word lists (Hunspell en_GB, expanded with unmunch), VarCon,
+          # WordNet and the British hyphenation patterns. The app opens it read-only.
+          spell-data = pkgs.runCommand "spell-data" { } ''
+            export HOME=$TMPDIR
+            mkdir in
+            ise=${pkgs.hunspellDicts.en_GB-ise}/share/hunspell
+            ize=${pkgs.hunspellDicts.en_GB-ize}/share/hunspell
+            unmunch=${lib.getBin pkgs.hunspell}/bin/unmunch
+            $unmunch $ise/en_GB.dic $ise/en_GB.aff > in/en_GB-ise.txt 2> /dev/null
+            $unmunch $ize/en_GB.dic $ize/en_GB.aff > in/en_GB-ize.txt 2> /dev/null
+            cp $ise/en_GB.aff in/en_GB-ise.aff
+            cp ${pkgs.scowl.src}/varcon/varcon.txt in/
+            gunzip -c ${wordnet} > in/english-wordnet-2025.xml
+            cp ${pkgs.hyphenDicts.en_GB}/share/hyphen/hyph_en_GB.dic in/
+            mkdir -p $out
+            ${spell}/bin/spell data build in --out $out/lex.db
+          '';
+
+          # The package: `spell` with SPELL_DATA_DIR pointing at spell-data, so
+          # everything works with no setup. An SPELL_DATA_DIR already set wins.
+          spell-wrapped = pkgs.symlinkJoin {
+            name = "spell-${commonArgs.version}";
+            paths = [ spell ];
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            postBuild = ''
+              wrapProgram $out/bin/spell --set-default SPELL_DATA_DIR ${spell-data}
+            '';
+            meta.mainProgram = "spell";
+          };
         in
         {
           inherit
@@ -66,6 +103,8 @@
             commonArgs
             cargoArtifacts
             spell
+            spell-data
+            spell-wrapped
             ;
         };
     in
@@ -76,8 +115,10 @@
           p = project pkgs;
         in
         {
-          default = p.spell;
-          spell = p.spell;
+          default = p.spell-wrapped;
+          spell = p.spell-wrapped;
+          spell-unwrapped = p.spell;
+          inherit (p) spell-data;
         }
       );
 

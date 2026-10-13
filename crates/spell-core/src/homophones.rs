@@ -35,6 +35,45 @@ pub const SETS: &[&[&str]] = &[
     &["kerb", "curb"],
 ];
 
+/// What tells the words of a set apart, by meaning. Pairs where the American
+/// spelling of one word is the British spelling of another (a kerb, to curb) need
+/// this more than a spelling rule: both are right, in their own sense.
+const MEANINGS: &[(&[&str], &str)] = &[
+    (
+        &["kerb", "curb"],
+        "A kerb is the edge of the pavement; to curb something is to hold it back.",
+    ),
+    (
+        &["storey", "story"],
+        "A storey is a floor of a building; a story is something you tell or read.",
+    ),
+    (
+        &["tyre", "tire"],
+        "A tyre goes round a wheel; to tire is to make or get tired.",
+    ),
+    (
+        &["cheque", "check"],
+        "A cheque pays money from a bank account; to check is to make sure.",
+    ),
+    (
+        &["programme", "program"],
+        "A programme is on TV or a plan of events; a program runs on a computer.",
+    ),
+    (
+        &["metre", "meter"],
+        "A metre is a length; a meter measures something (a gas meter).",
+    ),
+];
+
+/// The meaning tip for a slip between two words of a set, if the set has one.
+pub fn meaning_tip(typed: &str, target: &str) -> Option<&'static str> {
+    let (typed, target) = (typed.trim().to_lowercase(), target.to_lowercase());
+    MEANINGS
+        .iter()
+        .find(|(set, _)| set.contains(&typed.as_str()) && set.contains(&target.as_str()))
+        .map(|(_, tip)| *tip)
+}
+
 /// The words `word` is commonly confused with (not including itself), ignoring case.
 pub fn confused_with(word: &str) -> Vec<&'static str> {
     let word = word.to_lowercase();
@@ -63,6 +102,23 @@ mod tests {
         assert!(is_trap("it\u{2019}s", "its"), "curly apostrophe");
         assert!(!is_trap("lose", "lose"), "the word itself isn't a trap");
         assert!(!is_trap("loss", "lose"));
+    }
+
+    #[test]
+    fn meaning_tips_tell_the_pairs_apart() {
+        assert!(meaning_tip("curb", "kerb").unwrap().contains("pavement"));
+        assert!(
+            meaning_tip("Story", "storey").is_some(),
+            "either order, any case"
+        );
+        assert_eq!(
+            meaning_tip("loose", "lose"),
+            None,
+            "only the pairs that have one"
+        );
+        for (set, _) in MEANINGS {
+            assert!(SETS.contains(set), "{set:?} is a homophone set too");
+        }
     }
 
     #[test]

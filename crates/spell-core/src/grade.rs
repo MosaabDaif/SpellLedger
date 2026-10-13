@@ -40,6 +40,9 @@ pub struct Rules<'a> {
     pub spelling: Spelling,
     /// The word's American form: under Oxford spelling, its -ize form is accepted.
     pub us_form: Option<&'a str>,
+    /// What Oxford spelling also accepts for this word, from VarCon (`lex.db`): every
+    /// word, not only the packs' ones. Empty without dictionary data.
+    pub oxford_forms: &'a [String],
 }
 
 impl Default for Rules<'_> {
@@ -47,6 +50,7 @@ impl Default for Rules<'_> {
         Rules {
             spelling: Spelling::Ise,
             us_form: None,
+            oxford_forms: &[],
         }
     }
 }
@@ -73,11 +77,14 @@ pub fn grade(typed: &str, target: &str, rules: Rules) -> Verdict {
             )),
         };
     }
-    if rules.spelling == Spelling::Oxford
-        && let Some(us) = rules.us_form
-        && is_ize_form(&target, us)
-        && typed.to_lowercase() == us.to_lowercase()
-    {
+    let oxford = rules
+        .oxford_forms
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case(&typed))
+        || rules
+            .us_form
+            .is_some_and(|us| is_ize_form(&target, us) && typed.eq_ignore_ascii_case(us));
+    if rules.spelling == Spelling::Oxford && oxford {
         return Verdict::Correct {
             note: Some(format!("Oxford spelling; the pack spells it {target}")),
         };
@@ -87,7 +94,7 @@ pub fn grade(typed: &str, target: &str, rules: Rules) -> Verdict {
 
 /// Whether `us` is `target` with -is- turned into -iz- and nothing else: organise and
 /// organize. Analyse and analyze don't qualify (a y before the s), nor do colour and color.
-fn is_ize_form(target: &str, us: &str) -> bool {
+pub(crate) fn is_ize_form(target: &str, us: &str) -> bool {
     let (t, u): (Vec<char>, Vec<char>) = (target.chars().collect(), us.chars().collect());
     t != u
         && t.len() == u.len()
@@ -147,6 +154,7 @@ mod tests {
         let oxford = |us| Rules {
             spelling: Spelling::Oxford,
             us_form: Some(us),
+            oxford_forms: &[],
         };
         assert!(grade("organize", "organise", oxford("organize")).is_correct());
         assert!(grade("realizing", "realising", oxford("realizing")).is_correct());
@@ -158,7 +166,17 @@ mod tests {
         let ise = Rules {
             spelling: Spelling::Ise,
             us_form: Some("organize"),
+            oxford_forms: &[],
         };
+        assert_eq!(grade("organize", "organise", ise), Verdict::Wrong);
+        // From VarCon, for a word with no US form in a pack.
+        let forms = vec!["recognize".to_string()];
+        let lex = Rules {
+            spelling: Spelling::Oxford,
+            us_form: None,
+            oxford_forms: &forms,
+        };
+        assert!(grade("recognize", "recognise", lex).is_correct());
         assert_eq!(grade("organize", "organise", ise), Verdict::Wrong);
     }
 

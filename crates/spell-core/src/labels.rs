@@ -600,6 +600,28 @@ mod tests {
         }
     }
 
+    /// The American spelling of one word is the British spelling of another: a
+    /// homophone slip (with a meaning tip on screen), never an Americanism.
+    #[test]
+    fn british_words_that_look_american_are_homophones() {
+        for (typed, target) in [
+            ("curb", "kerb"),
+            ("story", "storey"),
+            ("tire", "tyre"),
+            ("check", "cheque"),
+            ("program", "programme"),
+            ("meter", "metre"),
+        ] {
+            let tags = ["british-oneoffs"];
+            assert_eq!(
+                labels(typed, target, &tags, None),
+                ["homophone"],
+                "{typed} for {target}"
+            );
+            assert!(crate::homophones::meaning_tip(typed, target).is_some());
+        }
+    }
+
     /// Slips the M2 review found mislabelled.
     #[test]
     fn review_regressions() {

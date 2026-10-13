@@ -47,6 +47,7 @@ this file disagree, the spec wins.
 
 - `$XDG_DATA_HOME/spell-ledger/ledger.db` (WAL) holds only the owner's data. Dictionary
   data lives in a separate `lex.db`, opened read-only and rebuildable.
+- `lex.db` is built by `spell_core::lex::build` (`spell data build`; the Nix `spell-data` package runs it). Change its tables in `lex/mod.rs`'s `SCHEMA` and bump `FORMAT`, so an old file asks to be rebuilt. The app opens it read-only and never writes to it; captures copy what they need into `words`.
 - Schema changes: append a new file to `crates/spell-core/src/db/migrations/` and to
   `MIGRATIONS`. 001 is now final: the owner has a real ledger, so never edit a shipped
   migration.
@@ -70,5 +71,5 @@ this file disagree, the spec wins.
 - `nix develop` for the toolchain (nixpkgs' own Rust; no overlay); `nix flake check` runs fmt, clippy (`-D warnings`)
   and nextest; `nix build` builds `spell`.
 - Flakes only see files git knows about: `git add` new files before `nix build`.
-- The crane source filter keeps Cargo sources plus `*.sql`, `*.snap` and `*.pack`; extend it in
+- The crane source filter keeps Cargo sources plus `*.sql`, `*.snap`, `*.pack` and `*.dic`; extend it in
   `flake.nix` if the build starts reading another kind of file.

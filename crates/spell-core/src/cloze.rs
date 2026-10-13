@@ -87,10 +87,44 @@ fn forms(word: &str) -> Vec<String> {
 /// the word's stem (the word less its last two letters, at least four), as
 /// "travelling" does for traveller and "centimetres" for metre.
 pub fn gives_away(text: &str, word: &str) -> bool {
+    text.chars()
+        .map(fold)
+        .collect::<String>()
+        .contains(&stem(word))
+}
+
+/// `text` with every word that contains `word`'s stem replaced by `____`:
+/// "the outlined shape" → "the ____ shape" for outline.
+pub fn mask_stem(text: &str, word: &str) -> String {
+    let stem = stem(word);
+    let mut out = String::new();
+    let mut token = String::new();
+    let flush = |token: &mut String, out: &mut String| {
+        if token.chars().map(fold).collect::<String>().contains(&stem) {
+            out.push_str("____");
+        } else {
+            out.push_str(token);
+        }
+        token.clear();
+    };
+    for c in text.chars() {
+        if is_word_char(c) {
+            token.push(c);
+        } else {
+            flush(&mut token, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut token, &mut out);
+    out
+}
+
+/// The word less its last two letters, but at least four letters: what's left
+/// recognisable in its other forms (travell- in travelling, metr- in centimetres).
+fn stem(word: &str) -> String {
     let lower: String = word.chars().map(fold).collect();
     let n = lower.chars().count();
-    let stem: String = lower.chars().take(n.saturating_sub(2).max(4)).collect();
-    text.chars().map(fold).collect::<String>().contains(&stem)
+    lower.chars().take(n.saturating_sub(2).max(4)).collect()
 }
 
 /// Lower-case, with a curly apostrophe read as a straight one.
@@ -172,6 +206,15 @@ mod tests {
         );
         assert!(gives_away("equal to 100 centimetres", "metre"));
         assert!(!gives_away("someone on a journey", "traveller"));
+    }
+
+    #[test]
+    fn mask_stem_gaps_every_form() {
+        assert_eq!(
+            mask_stem("an outlined shape; Outlines of hills", "outline"),
+            "an ____ shape; ____ of hills"
+        );
+        assert_eq!(mask_stem("nothing here", "outline"), "nothing here");
     }
 
     #[test]

@@ -122,12 +122,12 @@ Verify every attribute name with `nix eval --raw nixpkgs#<attr>.name` (`nix sear
 
 ### Lists (words, slips)
 
-`j k gg G Ctrl-d Ctrl-u`, `/` search with `n N`, `Enter` to open, `K` for the definition, `o` to add a word (opens a `:add` prompt), `dd` to delete (undo with `u`), `Esc` or `q` to go back.
+`j k gg G Ctrl-d Ctrl-u`, `/` search with `n N`, `Enter` to open, `K` for the definition, `o` to add a word (opens a `:add` prompt), `dd` to suspend or bring back a word (`u` undoes the last `dd`; nothing is deleted, so its history stays; suspended words show `⊘`), `Esc` or `q` to go back.
 
 ### Command line
 
 - Commands, with Tab completion and history with Up/Down. Command history is kept between sessions, like vim's: the last 200 commands in `$XDG_STATE_HOME/spell-ledger/history`. Commands only, never answers: `:try` lines aren't kept, because their word is my attempt.
-  `:practice [pack|label]` `:add <word> [| sentence [| source]]` `:test new` `:try <word>` `:words` `:slips` `:draft [15m] [200w]` `:e <file>` `:w [path]` `:wq` `:x` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
+  `:practice [pack|new]` `:add <word> [| sentence [| source]]` `:try <word>` `:words` `:slips` `:draft [15m] [200w]` `:e <file>` `:w [path]` `:wq` `:x` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
 - Abbreviations are fixed, vim-style, and declared in the command table (`h[elp]`, `se[t]`, `pr[actice]`, `dr[aft]`, …), so they never change meaning when a milestone adds a command. An exact name always wins, and `:w`, `:wr` and `:write` always save. Commands not built yet say which milestone brings them.
 - Tab completes command names, option names, pack names and file paths. It never completes the word in `:add` or `:try`: that would spell it for me.
 - `:help` (and `?` in NORMAL) opens a scrollable overlay generated from the live keymap and command table, so it never goes out of date.
@@ -213,8 +213,9 @@ This is the heart of the app. Implement it yourself (no crate) and test it thoro
 
 - CLI, which works without the TUI running: `spell add <word> [-c "the sentence I saw it in"] [-s "source"]`. It must finish in under 100 ms. Batch mode: `spell add -` reads `word<TAB>sentence<TAB>source` lines from stdin.
 - In the TUI: `:add word | sentence | source`, or `o` in the words list.
-- On save, look up offline the definition, the part of speech, the syllables and the British/American variant (see Data), and copy them into the word's row, so the ledger stands on its own if `lex.db` is missing or rebuilt. Syllables come from the British hyphenation patterns; try a minimum fragment of one letter, and keep it if splits like def·i·nite·ly come out right. Built-in words keep their hand-written syllables. If I captured an American spelling, say so in the command line and offer to save the British form instead.
-- `:test new` in the TUI, or `spell test --new` in a shell, runs a short session on today's captures: Study first, then Recall with my own captured sentence as the cloze. Captures also join the next practice queue automatically.
+- On save, look up offline the definition, the part of speech, the syllables and the British/American variant (see Data), and copy them into the word's row, so the ledger stands on its own if `lex.db` is missing or rebuilt. Syllables come from the British hyphenation patterns, with the patterns' own minimum of 2 letters before a break and 3 after: a 1-letter minimum gave s·erendip·ity and rhyth·m and still not def·i·nite·ly (the patterns give def·in·itely). Built-in words keep their hand-written syllables. If I captured an American spelling, say so in the command line and offer to save the British form instead.
+- `:practice new` in the TUI, or `spell practice --new` in a shell, runs a short session on today's captures: Study first, then Recall with my own captured sentence as the cloze. With none it says `No captures today · :add <word>`. Captures also join the next practice queue automatically, ahead of other new words.
+- `spell add` never asks: it saves the British form of an American spelling and says so (`saved colour · you typed the US form color`). `:add` asks y/n. A word not in the British list is saved anyway, with a warning to check the spelling.
 
 ## Writing and checking
 
@@ -281,6 +282,7 @@ Repeat errors for a day = distinct words already in my error log before that day
   - Every row with a date also stores its local day ('YYYY-MM-DD'), which turns at `day_starts`.
 - `lex.db` holds the dictionary data (word lists, variants, definitions, hyphenation patterns). The app opens it read-only and it can be rebuilt at any time; `user_dict` stays in `ledger.db`.
 - **Dictionary data:** the Nix package builds `lex.db` at build time and `SPELL_DATA_DIR` points at it. Otherwise `spell data build <dir>` builds `$XDG_DATA_HOME/spell-ledger/lex.db` from files I downloaded myself and prints the URLs and licences (Open English WordNet is CC-BY 4.0; SCOWL/VarCon and the Hunspell en_GB dictionaries have their own permissive licences; the hyphenation patterns are MPL-2.0). Nothing imports implicitly, so `spell add` stays fast. Show the attributions in `:help about`.
+- WordNet's definitions are rewritten into British spelling when `lex.db` is built (VarCon's American → British forms, except spellings the British list also has, so "computer program" stays). With `spelling = "oxford"`, practice accepts VarCon's -ize form of any word, not only pack words.
 - The built-in packs work without this data. `:check`, `spell try` and definitions for captured words need it, and the app says so plainly when it's missing.
 - `:export csv` and `:import csv` (word, definition, sentence, tip). `spell backup` writes a JSON backup.
 
@@ -324,7 +326,7 @@ Milestones:
 - **M0 Skeleton:** workspace, flake, migrations, config loading, statusline, command line, `:help`, `:q`, cursor shapes, themes. Write a short `CLAUDE.md` holding the conventions from this file and a pointer to `SPEC.md`.
 - **M1 Vim input:** the in-house single-line editor (buffer and motions ready to grow to multi-line), the `Editor` wrapper, the answer box, the keymap (leader, timeout, showcmd, counts, mappings from `init.lua`), and the command line with fixed abbreviations, completion and history, with every command registered. Tests for keymap parsing and for every answer-box key.
 - **M2 Practice (MVP):** built-in packs, FSRS, the three card modes, alignment with proof marks, labels and retype, sessions with the summary and backlog cap, the error log seeded with "outline", and the zero-input start with the first-run hint. Listen mode and the speak keys wait for M7; until then the speak keys say "No text-to-speech set up yet". After M2 I should be able to use it every day.
-- **M3 Capture:** `spell add`, `:add`, `:test new`, the `spell-data` Nix package and `lex.db`, `spell data build`, definitions, variants and syllables.
+- **M3 Capture:** `spell add`, `:add`, `:practice new`, the `:words` list and word view, the `spell-data` Nix package and `lex.db`, `spell data build`, definitions, variants and syllables.
 - **M4 Writing and checking:** the writing editor (grown from the M1 editor or edtui, decided here), `:draft`, `:e`, `:check` with its three levels, `spell check`, `spell try`, suggestions, code-vs-prose detection, errors per 100 words.
 - **M5 Slips:** trend, labels, repeat offenders, fixed words, drill-by-label, mnemonic prompt.
 - **M6 Plan and tests:** the optional 14-day plan, `:test` and its report, CSV import/export, backup.

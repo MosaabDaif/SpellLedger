@@ -22,6 +22,10 @@ pub enum Context {
     Prompt,
     /// Practice screens without a box: Study before covering, the result, the summary.
     Card,
+    /// The `:words` list.
+    List,
+    /// One word, opened from the list.
+    Word,
     /// The `:help` overlay.
     Help,
     /// Checked before every other context.
@@ -30,10 +34,12 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order `:help` lists them.
-    pub const ALL: [Context; 6] = [
+    pub const ALL: [Context; 8] = [
         Context::Typing,
         Context::Answer,
         Context::Card,
+        Context::List,
+        Context::Word,
         Context::Prompt,
         Context::Help,
         Context::Everywhere,
@@ -44,6 +50,8 @@ impl Context {
             Context::Typing => "Answer box, typing (INSERT)",
             Context::Answer => "Answer box (NORMAL)",
             Context::Card => "Study, result and summary screens (NORMAL, no box)",
+            Context::List => "The :words list",
+            Context::Word => "A word, opened from the list",
             Context::Prompt => "Command line (:) and search (/)",
             Context::Help => "Help",
             Context::Everywhere => "Everywhere",
@@ -71,6 +79,9 @@ pub enum Action {
     Mnemonic,
     Suspend,
     Undo,
+    Open,
+    Add,
+    Syllables,
     Run,
     Left,
     Right,
@@ -98,7 +109,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, for looking names up.
-    const ALL: [Action; 39] = [
+    const ALL: [Action; 42] = [
         Action::Submit,
         Action::Normal,
         Action::CommandLine,
@@ -115,6 +126,9 @@ impl Action {
         Action::Mnemonic,
         Action::Suspend,
         Action::Undo,
+        Action::Open,
+        Action::Add,
+        Action::Syllables,
         Action::Run,
         Action::Left,
         Action::Right,
@@ -159,6 +173,9 @@ impl Action {
             Action::Mnemonic => "mnemonic",
             Action::Suspend => "suspend",
             Action::Undo => "undo",
+            Action::Open => "open",
+            Action::Add => "add",
+            Action::Syllables => "syllables",
             Action::Run => "run",
             Action::Left => "left",
             Action::Right => "right",
@@ -211,7 +228,10 @@ impl Action {
             Action::RateEasy => "rate it Easy instead, and go on",
             Action::Mnemonic => "write or edit my mnemonic for the word",
             Action::Suspend => "suspend the word (or bring it back)",
-            Action::Undo => "bring a suspended word back",
+            Action::Undo => "undo the last dd",
+            Action::Open => "open the word",
+            Action::Add => "capture a word (opens :add)",
+            Action::Syllables => "write my own split into syllables (a captured word)",
             Action::Run => "run the command or search",
             Action::Left => "cursor left",
             Action::Right => "cursor right",
@@ -266,10 +286,12 @@ impl Default for Keymap {
     fn default() -> Self {
         use Action::*;
         use KeyCode::{BackTab, Backspace as Bs, Down as DownKey, End, Enter, Esc, Home, Tab};
-        let (typing, answer, card, prompt, help, everywhere) = (
+        let (typing, answer, card, list, word, prompt, help, everywhere) = (
             Context::Typing,
             Context::Answer,
             Context::Card,
+            Context::List,
+            Context::Word,
             Context::Prompt,
             Context::Help,
             Context::Everywhere,
@@ -310,6 +332,42 @@ impl Default for Keymap {
             (card, one('?'), Help),
             (card, leader('l'), SayWord),
             (card, leader('s'), SaySentence),
+            (list, one('j'), Down),
+            (list, code(DownKey), Down),
+            (list, one('k'), Up),
+            (list, code(KeyCode::Up), Up),
+            (list, ctrl('d'), HalfPageDown),
+            (list, ctrl('u'), HalfPageUp),
+            (list, vec![Token::Key(Key::plain('g')); 2], Top),
+            (list, one('G'), Bottom),
+            (list, one('/'), Search),
+            (list, one('n'), SearchNext),
+            (list, one('N'), SearchPrev),
+            (list, code(Enter), Open),
+            (list, one('K'), Define),
+            (list, one('o'), Add),
+            (list, vec![Token::Key(Key::plain('d')); 2], Suspend),
+            (list, one('u'), Undo),
+            (list, one(':'), CommandLine),
+            (list, one('?'), Help),
+            (list, one('q'), Close),
+            (list, code(Esc), Close),
+            (
+                word,
+                vec![Token::Key(Key::plain('g')), Token::Key(Key::plain('m'))],
+                Mnemonic,
+            ),
+            (
+                word,
+                vec![Token::Key(Key::plain('g')), Token::Key(Key::plain('s'))],
+                Syllables,
+            ),
+            (word, vec![Token::Key(Key::plain('d')); 2], Suspend),
+            (word, one('u'), Undo),
+            (word, one(':'), CommandLine),
+            (word, one('?'), Help),
+            (word, one('q'), Close),
+            (word, code(Esc), Close),
             (prompt, code(Enter), Run),
             (prompt, code(Esc), Normal),
             (prompt, code(Bs), Backspace),
@@ -378,7 +436,13 @@ impl Keymap {
             .ok_or_else(|| format!("unknown action: {rhs} (see :help keys)"))?;
         let candidates: &[Context] = match mode {
             "i" => &[Context::Typing],
-            "n" => &[Context::Answer, Context::Card, Context::Help],
+            "n" => &[
+                Context::Answer,
+                Context::Card,
+                Context::List,
+                Context::Word,
+                Context::Help,
+            ],
             other => return Err(format!("mode must be \"n\" or \"i\", not {other:?}")),
         };
         // A mapping applies wherever its action makes sense in that mode.

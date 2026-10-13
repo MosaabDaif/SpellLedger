@@ -20,6 +20,8 @@ pub enum PromptKind {
     Search,
     /// `gm`: my mnemonic for the word on screen. Enter saves, Esc cancels.
     Mnemonic,
+    /// `gs`: my split of a word into syllables.
+    Syllables,
 }
 
 impl PromptKind {
@@ -29,6 +31,7 @@ impl PromptKind {
             PromptKind::Command => ":",
             PromptKind::Search => "/",
             PromptKind::Mnemonic => "mnemonic: ",
+            PromptKind::Syllables => "syllables: ",
         }
     }
 }
@@ -116,7 +119,7 @@ impl History {
             PromptKind::Command => &self.commands,
             PromptKind::Search => &self.searches,
             // Mnemonics are about one word each: no history.
-            PromptKind::Mnemonic => &[],
+            PromptKind::Mnemonic | PromptKind::Syllables => &[],
         }
     }
 
@@ -124,7 +127,7 @@ impl History {
         match kind {
             PromptKind::Command => Some(&mut self.commands),
             PromptKind::Search => Some(&mut self.searches),
-            PromptKind::Mnemonic => None,
+            PromptKind::Mnemonic | PromptKind::Syllables => None,
         }
     }
 }
@@ -248,10 +251,13 @@ fn candidates(before: &str) -> (usize, Vec<String>) {
     };
     let words: Vec<String> = match info.complete {
         Complete::Nothing => Vec::new(),
-        Complete::Packs => spell_core::packs::library()
-            .packs
-            .into_iter()
-            .map(|p| p.slug)
+        Complete::Packs => std::iter::once("new".to_string())
+            .chain(
+                spell_core::packs::library()
+                    .packs
+                    .into_iter()
+                    .map(|p| p.slug),
+            )
             .collect(),
         Complete::Options => OPTIONS.iter().map(|o| o.name.to_string()).collect(),
         Complete::HelpTopics => SECTIONS

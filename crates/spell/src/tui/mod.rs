@@ -11,12 +11,13 @@ mod prompt;
 mod statusline;
 mod terminal;
 mod theme;
+mod words;
 
 use std::time::Instant;
 
 use crossterm::event;
 
-pub use app::App;
+pub use app::{App, Setup, Start};
 pub use theme::no_color_from_env;
 
 /// Runs the app until it quits. The terminal is restored however this returns.

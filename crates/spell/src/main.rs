@@ -1,44 +1,168 @@
 //! `spell`: Spell Ledger's TUI and command-line interface.
 
+mod cli;
 mod config;
 mod editor;
 mod key;
 mod tui;
 
 use std::io::IsTerminal;
+use std::path::PathBuf;
 
 use anyhow::{Context, bail};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use spell_core::day::Calendar;
 use spell_core::db::Ledger;
-use spell_core::paths::Paths;
+use spell_core::lex::{LexError, Lexicon};
+use spell_core::paths::{DATA_DIR_VAR, Paths};
 use spell_core::seed;
+use tui::Start;
 
 /// A terminal companion for writing correct British English.
 ///
 /// Run with no arguments to practise.
 #[derive(Parser)]
 #[command(name = "spell", version)]
-struct Cli {}
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Capture a word I met while reading, with the sentence I found it in.
+    ///
+    /// `spell add -` reads `word<TAB>sentence<TAB>source` lines from stdin.
+    Add {
+        /// The word, or `-` to read lines from stdin.
+        word: String,
+        /// The sentence I found it in.
+        #[arg(short = 'c', long = "sentence")]
+        sentence: Option<String>,
+        /// Where: a book, a site, a person.
+        #[arg(short, long)]
+        source: Option<String>,
+    },
+    /// Practise: the daily queue, one pack, or today's captures.
+    Practice {
+        /// A pack, such as our-re (see `:help` for the list).
+        pack: Option<String>,
+        /// Today's captures: Study first, then Recall with my own sentence.
+        #[arg(long, conflicts_with = "pack")]
+        new: bool,
+    },
+    /// The dictionary data (lex.db): where it is, and building it.
+    Data {
+        #[command(subcommand)]
+        command: Option<DataCommand>,
+    },
+}
+
+#[derive(Subcommand)]
+enum DataCommand {
+    /// Build lex.db from source files I downloaded (it lists them if any are missing).
+    Build {
+        /// The directory holding the source files.
+        dir: PathBuf,
+        /// Where to write lex.db (default: next to the ledger).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
 
 fn main() -> anyhow::Result<()> {
-    Cli::parse();
+    let cli = Cli::parse();
+    let paths = Paths::from_env().context("could not find your home directory")?;
+    match cli.command {
+        None => practise(paths, Start::Daily),
+        Some(Command::Practice { pack, new }) => {
+            let start = match (pack, new) {
+                (_, true) => Start::Captures,
+                (Some(pack), false) => Start::Pack(pack),
+                (None, false) => Start::Daily,
+            };
+            practise(paths, start)
+        }
+        Some(Command::Add {
+            word,
+            sentence,
+            source,
+        }) => {
+            let config = config::load(&paths.config_file);
+            let mut ledger = open_ledger(&paths, &config)?;
+            let (lexicon, problem) = open_lexicon(&paths);
+            if let Some(problem) = problem {
+                eprintln!("{problem}");
+            }
+            if word == "-" {
+                cli::add_batch(&mut ledger, lexicon.as_ref(), &config.options)
+            } else {
+                let capture = spell_core::capture::Capture {
+                    word: &word,
+                    sentence: sentence.as_deref(),
+                    source: source.as_deref(),
+                };
+                cli::add(&mut ledger, lexicon.as_ref(), &config.options, capture)
+            }
+        }
+        Some(Command::Data { command: None }) => cli::data_status(&paths),
+        Some(Command::Data {
+            command: Some(DataCommand::Build { dir, out }),
+        }) => {
+            let out = out.unwrap_or(paths.built_lex_file.clone());
+            cli::data_build(&dir, &out)?;
+            if out != paths.lex_file {
+                eprintln!(
+                    "note: {DATA_DIR_VAR} is set, so spell reads {}, not this file",
+                    paths.lex_file.display()
+                );
+            }
+            Ok(())
+        }
+    }
+}
 
+/// Opens the ledger, and puts the built-in words in it on first run (and again
+/// whenever the packs change), with "outline" as the error log's first entry.
+fn open_ledger(paths: &Paths, config: &config::Config) -> anyhow::Result<Ledger> {
+    let mut ledger = Ledger::open(&paths.db_file)
+        .with_context(|| format!("could not open the ledger at {}", paths.db_file.display()))?;
+    let calendar = Calendar::new(TimeZone::system(), config.options.day_starts);
+    seed::seed(ledger.conn_mut(), Timestamp::now(), &calendar)
+        .context("could not put the built-in words in the ledger")?;
+    Ok(ledger)
+}
+
+/// The dictionary data, if there is any. No `lex.db` at all is normal (it's
+/// optional); anything else wrong with it, such as one from an older version, is a
+/// problem worth saying.
+fn open_lexicon(paths: &Paths) -> (Option<Lexicon>, Option<String>) {
+    match Lexicon::open(&paths.lex_file) {
+        Ok(lexicon) => (Some(lexicon), None),
+        Err(LexError::Missing(_)) => (None, None),
+        Err(e) => (None, Some(e.to_string())),
+    }
+}
+
+/// The TUI.
+fn practise(paths: Paths, start: Start) -> anyhow::Result<()> {
     if !std::io::stdout().is_terminal() {
         bail!("spell needs a terminal: stdout is not a TTY");
     }
-    let paths = Paths::from_env().context("could not find your home directory")?;
-    let mut ledger = Ledger::open(&paths.db_file)
-        .with_context(|| format!("could not open the ledger at {}", paths.db_file.display()))?;
     let config = config::load(&paths.config_file);
-    let tz = TimeZone::system();
-    // The built-in words, and "outline" as the error log's first entry, on first run
-    // (and the built-in words again whenever the packs change).
-    let calendar = Calendar::new(tz.clone(), config.options.day_starts);
-    seed::seed(ledger.conn_mut(), Timestamp::now(), &calendar)
-        .context("could not put the built-in words in the ledger")?;
-    let app = tui::App::new(ledger, paths, config, tz, tui::no_color_from_env());
+    let ledger = open_ledger(&paths, &config)?;
+    let (lexicon, lex_problem) = open_lexicon(&paths);
+    let app = tui::App::new(tui::Setup {
+        ledger,
+        lexicon,
+        lex_problem,
+        paths,
+        config,
+        tz: TimeZone::system(),
+        no_color: tui::no_color_from_env(),
+        start,
+    });
     tui::run(app)
 }

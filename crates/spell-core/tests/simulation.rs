@@ -131,6 +131,7 @@ fn simulate(pattern: Pattern) -> Run {
                 calendar: &calendar,
                 scheduler: &scheduler,
                 spelling: Spelling::Ise,
+                lexicon: None,
             };
             let answer = record::Answer {
                 session_id: None,

@@ -37,8 +37,11 @@ use super::practice::{Practice, Screen};
 use super::prompt::{History, Prompt, PromptKind};
 use super::statusline::{self, Status};
 use super::theme::Theme;
+use super::words::WordsList;
 use crate::config::{self, Config};
 use crate::editor::{EditMode, Editor};
+use spell_core::lex::Lexicon;
+use spell_core::words::Details;
 
 /// The smallest screen the layout is designed for.
 pub const MIN_WIDTH: u16 = 60;
@@ -94,13 +97,62 @@ pub struct App {
     last_search: Option<String>,
     counts: StatusCounts,
     practice: Practice,
+    /// The dictionary data, when there is any: definitions and checks for `:add`,
+    /// Oxford spelling for grading.
+    lexicon: Option<Lexicon>,
+    /// The `:words` list, while it's open (over practice).
+    words: Option<WordsList>,
+    /// A word opened from the list (over the list).
+    word: Option<Details>,
+    /// `:add color`: waiting for y or n to save the British spelling instead.
+    confirm: Option<PendingAdd>,
     /// `K`'s entry, drawn over the card. Any key closes it.
     popup: Option<Vec<Line<'static>>>,
     quit: bool,
 }
 
+/// Everything the app starts from.
+pub struct Setup {
+    pub ledger: Ledger,
+    pub lexicon: Option<Lexicon>,
+    /// What's wrong with the dictionary data, if something is: shown at start.
+    pub lex_problem: Option<String>,
+    pub paths: Paths,
+    pub config: Config,
+    pub tz: TimeZone,
+    pub no_color: bool,
+    pub start: Start,
+}
+
+/// What to practise first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    Daily,
+    Pack(String),
+    /// Today's captures (`spell practice --new`).
+    Captures,
+}
+
+/// An `:add` waiting for its y/n.
+pub struct PendingAdd {
+    pub typed: String,
+    pub british: String,
+    pub sentence: Option<String>,
+    pub source: Option<String>,
+}
+
 impl App {
-    pub fn new(ledger: Ledger, paths: Paths, config: Config, tz: TimeZone, no_color: bool) -> App {
+    pub fn new(setup: Setup) -> App {
+        let Setup {
+            ledger,
+            lexicon,
+            lex_problem,
+            paths,
+            config,
+            tz,
+            no_color,
+            start,
+        } = setup;
         let history = History::load(&paths.history_file);
         let history_file = Some(paths.history_file.clone());
         let mut app = App {
@@ -125,15 +177,33 @@ impl App {
             last_search: None,
             counts: StatusCounts::default(),
             practice: Practice::new(Selection::Daily),
+            lexicon,
+            words: None,
+            word: None,
+            confirm: None,
             popup: None,
             quit: false,
         };
         app.load_mappings();
         // `spell` opens straight into practice, on the first card.
-        app.start_practice(Selection::Daily);
+        match start {
+            Start::Daily => app.start_practice(Selection::Daily),
+            Start::Pack(slug) => app.practice_command(&slug),
+            Start::Captures => app.practice_command("new"),
+        }
+        if app.practice.session_id.is_none() {
+            // `--new` with nothing captured today, or an unknown pack: the daily queue,
+            // with the message saying why.
+            let message = app.message.take();
+            app.start_practice(Selection::Daily);
+            app.message = message.or(app.message.take());
+        }
         app.refresh_counts();
-        // Config problems first, then a ledger error from refresh_counts, then the hint.
-        app.message = config_message(&app.config).or(app.message.take());
+        // Config problems first, then the dictionary data's, then a ledger error from
+        // refresh_counts, then the hint.
+        app.message = config_message(&app.config)
+            .or(lex_problem.map(Message::Error))
+            .or(app.message.take());
         if app.message.is_none() {
             app.welcome();
         }
@@ -173,7 +243,7 @@ impl App {
             (Some(p), _) if p.kind == PromptKind::Search => Mode::Search,
             (Some(_), _) => Mode::Command,
             (None, Some(_)) => Mode::Normal,
-            (None, None) if !self.practice.has_box() => Mode::Normal,
+            (None, None) if self.overlay().is_some() || !self.practice.has_box() => Mode::Normal,
             (None, None) => match self.editor.mode() {
                 EditMode::Normal => Mode::Normal,
                 EditMode::Insert => Mode::Insert,
@@ -185,7 +255,7 @@ impl App {
     /// The cursor shape for the current mode, or `None` when no cursor is shown.
     pub fn cursor_shape(&self) -> Option<CursorShape> {
         match self.mode() {
-            Mode::Normal if self.help.is_some() || !self.practice.has_box() => None,
+            Mode::Normal if self.overlay().is_some() || !self.practice.has_box() => None,
             // `r` waiting for its letter looks like REPLACE, as in vim.
             Mode::Normal if self.editor.awaiting_replacement() => Some(CursorShape::Underline),
             mode => Some(mode.cursor_shape()),
@@ -246,10 +316,14 @@ impl App {
         if self.popup.take().is_some() {
             return;
         }
+        // `:add color` asked y/n: this key is the answer.
+        if let Some(pending) = self.confirm.take() {
+            return self.confirm_add(pending, key);
+        }
         if self.prompt.is_some() {
             self.prompt_key(key);
-        } else if self.help.is_some() {
-            self.normal_key(key, Context::Help, now);
+        } else if let Some(context) = self.overlay() {
+            self.normal_key(key, context, now);
         } else if !self.practice.has_box() {
             self.normal_key(key, Context::Card, now);
         } else if self.editor.mode() == EditMode::Normal {
@@ -267,7 +341,7 @@ impl App {
         }
         self.pending_since = None;
         if self.prompt.is_none()
-            && self.help.is_none()
+            && self.overlay().is_none()
             && self.practice.has_box()
             && self.editor.mode() != EditMode::Normal
         {
@@ -292,9 +366,22 @@ impl App {
         }
     }
 
-    fn normal_context(&self) -> Context {
+    /// What's on top of practice, if anything: help over a word over the list.
+    fn overlay(&self) -> Option<Context> {
         if self.help.is_some() {
-            Context::Help
+            Some(Context::Help)
+        } else if self.word.is_some() {
+            Some(Context::Word)
+        } else if self.words.is_some() {
+            Some(Context::List)
+        } else {
+            None
+        }
+    }
+
+    fn normal_context(&self) -> Context {
+        if let Some(context) = self.overlay() {
+            context
         } else if !self.practice.has_box() {
             Context::Card
         } else {
@@ -423,9 +510,14 @@ impl App {
             Action::CommandLine => self.open_prompt(PromptKind::Command),
             Action::Search => self.open_prompt(PromptKind::Search),
             Action::Help => self.open_help(None),
-            // q on the help page goes back to the answer box as it was (still typing,
+            // q on the help page goes back to what was under it as it was (still typing,
             // if I was typing).
-            Action::Close => self.help = None,
+            Action::Close => self.close_view(),
+            Action::Open => self.open_word(),
+            Action::Add => {
+                self.open_prompt(PromptKind::Command);
+                self.edit_prompt(|line| line.set("add ", usize::MAX));
+            }
             Action::Run => {
                 let Some(prompt) = self.prompt.take() else {
                     return;
@@ -435,6 +527,7 @@ impl App {
                     PromptKind::Command => self.execute(&text),
                     PromptKind::Search => self.search(text.clone()),
                     PromptKind::Mnemonic => return self.save_mnemonic(&text),
+                    PromptKind::Syllables => return self.save_syllables(&text),
                 }
                 // After running it, so a failed save isn't hidden by the command's message.
                 self.remember(prompt.kind, &text);
@@ -463,15 +556,21 @@ impl App {
                     prompt.history(&self.history, action == Action::HistoryBack);
                 }
             }
-            Action::Down => self.scroll_help(|h| h.scroll_by(1)),
-            Action::Up => self.scroll_help(|h| h.scroll_by(-1)),
-            Action::HalfPageDown => self.scroll_help(|h| h.scroll_by(h.half_page())),
-            Action::HalfPageUp => self.scroll_help(|h| h.scroll_by(-h.half_page())),
-            Action::Top => self.scroll_help(HelpView::scroll_to_top),
-            Action::Bottom => self.scroll_help(HelpView::scroll_to_bottom),
+            Action::Down => self.navigate(|h| h.scroll_by(1), |l| l.move_by(1)),
+            Action::Up => self.navigate(|h| h.scroll_by(-1), |l| l.move_by(-1)),
+            Action::HalfPageDown => {
+                self.navigate(|h| h.scroll_by(h.half_page()), |l| l.move_by(l.half_page()))
+            }
+            Action::HalfPageUp => self.navigate(
+                |h| h.scroll_by(-h.half_page()),
+                |l| l.move_by(-l.half_page()),
+            ),
+            Action::Top => self.navigate(HelpView::scroll_to_top, WordsList::select_first),
+            Action::Bottom => self.navigate(HelpView::scroll_to_bottom, WordsList::select_last),
             Action::SearchNext => self.search_again(true),
             Action::SearchPrev => self.search_again(false),
             Action::Hint => self.hint(),
+            Action::Define if self.overlay().is_some() => self.define_word(),
             Action::Define => self.define(),
             Action::SayWord | Action::SaySentence => self.info("No text-to-speech set up yet"),
             Action::RateAgain => self.rate(1),
@@ -479,6 +578,9 @@ impl App {
             Action::RateGood => self.rate(3),
             Action::RateEasy => self.rate(4),
             Action::Mnemonic => self.edit_mnemonic(),
+            Action::Syllables => self.edit_syllables(),
+            Action::Suspend if self.overlay().is_some() => self.suspend_listed(None),
+            Action::Undo if self.overlay().is_some() => self.suspend_listed(Some(false)),
             Action::Suspend => self.suspend(None),
             Action::Undo => self.suspend(Some(false)),
             Action::Quit => self.quit_app(),
@@ -507,12 +609,6 @@ impl App {
         if let Some(prompt) = &mut self.prompt {
             edit(&mut prompt.line);
             prompt.edited();
-        }
-    }
-
-    fn scroll_help(&mut self, f: impl FnOnce(&mut HelpView)) {
-        if let Some(help) = &mut self.help {
-            f(help);
         }
     }
 
@@ -545,7 +641,11 @@ impl App {
             // :q closes the view on top first, as in vim (where help is a window).
             // Nothing can be edited and saved yet, so :wq and :x just close too.
             Command::Quit | Command::WriteQuit | Command::Exit => {
-                if self.help.take().is_none() {
+                // The view on top first: help, then a word, then the list.
+                if self.help.take().is_none()
+                    && self.word.take().is_none()
+                    && self.words.take().is_none()
+                {
                     self.quit_app();
                 }
             }
@@ -561,10 +661,10 @@ impl App {
             #[cfg(debug_assertions)]
             Command::Panic => panic!(":panic: testing the terminal restore"),
             Command::Practice => self.practice_command(parsed.args),
-            Command::Add
-            | Command::Test
+            Command::Add => self.add_command(parsed.args),
+            Command::Words => self.open_words(),
+            Command::Test
             | Command::Try
-            | Command::Words
             | Command::Slips
             | Command::Draft
             | Command::Edit
@@ -669,6 +769,9 @@ impl App {
     }
 
     fn search_again(&mut self, forward: bool) {
+        if self.help.is_none() && self.words.is_some() {
+            return self.search_list(forward);
+        }
         let (Some(help), Some(query)) = (&mut self.help, &self.last_search) else {
             if self.last_search.is_none() {
                 self.error("no previous search".into());
@@ -728,9 +831,16 @@ impl App {
         .areas(area);
 
         let column = column(main);
-        match &mut self.help {
-            Some(help) => help.render(column, frame.buffer_mut(), &self.theme),
-            None => self.draw_practice(frame, column),
+        let today = self.calendar().day_of(Timestamp::now());
+        match (&mut self.help, &self.word, &mut self.words) {
+            (Some(help), _, _) => help.render(column, frame.buffer_mut(), &self.theme),
+            (None, Some(word), _) => {
+                let lines =
+                    super::words::word_lines(word, &self.theme, column.width as usize, today);
+                frame.render_widget(Paragraph::new(lines).style(self.theme.text), column);
+            }
+            (None, None, Some(list)) => list.render(column, frame.buffer_mut(), &self.theme, today),
+            (None, None, None) => self.draw_practice(frame, column),
         }
         if let Some(popup) = &self.popup {
             self.draw_popup(frame, column, popup);
@@ -847,9 +957,11 @@ impl App {
     }
 
     fn status(&self) -> Status {
-        let (view, position) = match &self.help {
-            Some(help) => ("help", Some(help.position())),
-            None => ("practice", Some(self.practice.session.position())),
+        let (view, position) = match (&self.help, &self.word, &self.words) {
+            (Some(help), _, _) => ("help", Some(help.position())),
+            (None, Some(_), _) => ("word", None),
+            (None, None, Some(list)) => ("words", Some(list.position())),
+            (None, None, None) => ("practice", Some(self.practice.session.position())),
         };
         // vim's showcmd: a pending mapping, or the editor command being typed.
         let pending = keys::display_sequence(&self.pending)
@@ -913,6 +1025,7 @@ fn config_message(config: &Config) -> Option<Message> {
 }
 
 mod flow;
+mod word_views;
 
 #[cfg(test)]
 mod tests;

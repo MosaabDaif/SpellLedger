@@ -11,12 +11,15 @@
 //! Text checking arrives in later milestones (see SPEC.md).
 
 pub mod align;
+pub mod capture;
 pub mod cloze;
 pub mod day;
 pub mod db;
 pub mod grade;
 pub mod homophones;
+pub mod hyphen;
 pub mod labels;
+pub mod lex;
 pub mod options;
 pub mod packs;
 pub mod paths;
@@ -26,3 +29,7 @@ pub mod scheduler;
 pub mod seed;
 pub mod status;
 pub mod variants;
+pub mod words;
+
+#[cfg(test)]
+mod test_dir;

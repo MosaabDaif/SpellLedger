@@ -18,6 +18,7 @@ use crate::cloze;
 use crate::day::{self, Calendar};
 use crate::grade::{self, Rules, Verdict};
 use crate::labels::{Label, WordFacts, classify};
+use crate::lex::Lexicon;
 use crate::options::Spelling;
 use crate::scheduler::{Memory, Rating, Scheduler, gave_up, rating_for};
 
@@ -39,6 +40,8 @@ pub struct Judge<'a> {
     pub calendar: &'a Calendar,
     pub scheduler: &'a Scheduler,
     pub spelling: Spelling,
+    /// The dictionary, when there is one: Oxford spelling's -ize forms come from it.
+    pub lexicon: Option<&'a Lexicon>,
 }
 
 impl Judge<'_> {
@@ -50,6 +53,8 @@ impl Judge<'_> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome {
     pub attempt_id: i64,
+    /// What I typed, tidied (as saved).
+    pub typed: String,
     /// Right, with a note (`capital W`), or wrong. A right answer after hints that
     /// gave half the word away still says `Correct` here, but `correct` is false.
     pub verdict: Verdict,
@@ -89,9 +94,14 @@ pub fn answer(conn: &mut Connection, answer: Answer, judge: Judge) -> rusqlite::
     let card = card::load(&tx, answer.word_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     let today = judge.today();
 
+    let oxford_forms = match (judge.spelling, judge.lexicon) {
+        (Spelling::Oxford, Some(lex)) => lex.oxford_forms(&card.headword),
+        _ => Vec::new(),
+    };
     let rules = Rules {
         spelling: judge.spelling,
         us_form: card.us_form.as_deref(),
+        oxford_forms: &oxford_forms,
     };
     let verdict = grade::grade(answer.typed, &card.headword, rules);
     let typed = grade::normalise(answer.typed);
@@ -165,6 +175,7 @@ pub fn answer(conn: &mut Connection, answer: Answer, judge: Judge) -> rusqlite::
     tx.commit()?;
     Ok(Outcome {
         attempt_id,
+        typed,
         verdict,
         correct,
         gave_up,
@@ -388,6 +399,7 @@ mod tests {
                 calendar: &self.calendar,
                 scheduler: &self.scheduler,
                 spelling: Spelling::Ise,
+                lexicon: None,
             };
             let a = Answer {
                 session_id: None,

@@ -15,6 +15,7 @@ use spell_core::align::same_letter;
 use spell_core::cloze;
 use spell_core::db::SqlResult;
 use spell_core::grade::{self, Rules};
+use spell_core::options as spelling;
 use spell_core::practice::{self, Mode, Selection, Show, Unrated, card, queue, record};
 use spell_core::scheduler::Scheduler;
 
@@ -27,9 +28,14 @@ impl App {
     /// Starts practising: a new `sessions` row and the first batch.
     pub(super) fn start_practice(&mut self, selection: Selection) {
         self.end_session();
+        // Practice comes to the front: a list or word left open would hide it.
+        self.words = None;
+        self.word = None;
+        self.help = None;
         let pack = match &selection {
             Selection::Pack(slug) => Some(slug.clone()),
             Selection::Daily => None,
+            Selection::Captured { .. } => Some("new".to_string()),
         };
         self.practice = Practice::new(selection);
         match record::start_session(self.ledger.conn(), Timestamp::now(), pack.as_deref()) {
@@ -248,9 +254,14 @@ impl App {
         if let Err(e) = self.save(answer) {
             self.error(format!("could not save the answer: {e}"));
         }
+        let oxford_forms = match (&self.lexicon, self.options.spelling) {
+            (Some(lex), spelling::Spelling::Oxford) => lex.oxford_forms(&shown.card.headword),
+            _ => Vec::new(),
+        };
         let rules = Rules {
             spelling: self.options.spelling,
             us_form: shown.card.us_form.as_deref(),
+            oxford_forms: &oxford_forms,
         };
         if grade::grade(&typed, &shown.card.headword, rules).is_correct() {
             self.practice.screen = Screen::Result {
@@ -274,6 +285,7 @@ impl App {
             calendar: &calendar,
             scheduler: &scheduler,
             spelling: self.options.spelling,
+            lexicon: self.lexicon.as_ref(),
         };
         record::answer(self.ledger.conn_mut(), answer, judge)
     }
@@ -307,10 +319,17 @@ impl App {
     }
 
     /// `gm`: opens the mnemonic prompt with the word's mnemonic in it.
+    /// `gm`: opens the mnemonic prompt with the word's mnemonic in it. The word is the
+    /// one opened from `:words`, or else the practice card.
     pub(super) fn edit_mnemonic(&mut self) {
-        match self.shown() {
-            Some(shown) => {
-                let text = shown.card.mnemonic.clone().unwrap_or_default();
+        let current = match (&self.word, self.shown()) {
+            (Some(word), _) => Some(word.mnemonic.clone()),
+            (None, Some(shown)) => Some(shown.card.mnemonic.clone()),
+            (None, None) => None,
+        };
+        match current {
+            Some(text) => {
+                let text = text.unwrap_or_default();
                 self.prompt = Some(Prompt::with_text(PromptKind::Mnemonic, &text));
                 self.message = None;
             }
@@ -319,15 +338,23 @@ impl App {
     }
 
     pub(super) fn save_mnemonic(&mut self, text: &str) {
-        let Some(word_id) = self.shown().map(|s| s.card.word_id) else {
+        let target = match &self.word {
+            Some(word) => Some(word.word_id),
+            None => self.shown().map(|s| s.card.word_id),
+        };
+        let Some(word_id) = target else {
             return;
         };
         if let Err(e) = record::set_mnemonic(self.ledger.conn(), word_id, text) {
             return self.error(format!("could not save the mnemonic: {e}"));
         }
         let text = text.trim();
-        if let Some(shown) = self.shown_mut() {
-            shown.card.mnemonic = (!text.is_empty()).then(|| text.to_string());
+        let mnemonic = (!text.is_empty()).then(|| text.to_string());
+        if let Some(word) = &mut self.word {
+            word.mnemonic = mnemonic.clone();
+        }
+        if let Some(shown) = self.shown_mut().filter(|s| s.card.word_id == word_id) {
+            shown.card.mnemonic = mnemonic;
         }
         self.info(if text.is_empty() {
             "mnemonic removed"
@@ -336,8 +363,7 @@ impl App {
         });
     }
 
-    /// `dd` on the result screen suspends the word (`u` undoes it).
-    /// `dd` toggles it; `u` only brings the word back. A suspended word's re-show is
+    /// `dd` on the result screen toggles suspending the word; `u` only brings the word back. A suspended word's re-show is
     /// skipped when its turn comes (see `load_shown`), so undoing keeps it.
     pub(super) fn suspend(&mut self, suspend: Option<bool>) {
         let Screen::Result {
@@ -426,7 +452,10 @@ impl App {
         if let Some(pos) = &card.pos {
             lines.push(Line::from(Span::styled(pos.clone(), self.theme.dim)));
         }
-        for text in [&card.definition, &card.example].into_iter().flatten() {
+        for text in [card.definition.as_deref(), card.sentence()]
+            .into_iter()
+            .flatten()
+        {
             lines.push(Line::default());
             lines.push(Line::from(hide(text)));
         }
@@ -454,6 +483,22 @@ impl App {
     pub(super) fn practice_command(&mut self, args: &str) {
         let selection = match args.trim() {
             "" => Selection::Daily,
+            "new" => {
+                let (from, to) = self
+                    .calendar()
+                    .bounds(self.calendar().day_of(Timestamp::now()));
+                let (from, to) = (from.as_second(), to.as_second());
+                match queue::captured(self.ledger.conn(), from, to) {
+                    Ok(words) if words.is_empty() => {
+                        return self.info("No captures today · :add <word>");
+                    }
+                    Ok(_) => {
+                        self.info("practising today's captures");
+                        Selection::Captured { from, to }
+                    }
+                    Err(e) => return self.error(format!("could not read the ledger: {e}")),
+                }
+            }
             slug => match spell_core::packs::library().pack(slug) {
                 Some(pack) => {
                     self.info(&format!("practising {}", pack.title));

@@ -12,6 +12,22 @@ fn paths() -> Paths {
         config_file: PathBuf::from("/home/me/.config/spell-ledger/init.lua"),
         db_file: PathBuf::from("/home/me/.local/share/spell-ledger/ledger.db"),
         history_file: PathBuf::from("/home/me/.local/state/spell-ledger/history"),
+        lex_file: PathBuf::from("/home/me/.local/share/spell-ledger/lex.db"),
+        built_lex_file: PathBuf::from("/home/me/.local/share/spell-ledger/lex.db"),
+    }
+}
+
+/// How the tests start an app: no dictionary data, UTC, colour, the daily queue.
+fn setup(ledger: Ledger, paths: Paths, config: Config) -> Setup {
+    Setup {
+        ledger,
+        lexicon: None,
+        lex_problem: None,
+        paths,
+        config,
+        tz: TimeZone::UTC,
+        no_color: false,
+        start: Start::Daily,
     }
 }
 
@@ -21,7 +37,7 @@ fn app_with(config: Config) -> App {
     // As `main` does: the built-in words, and "outline" due first.
     let calendar = Calendar::new(TimeZone::UTC, spell_core::day::DEFAULT_DAY_STARTS);
     spell_core::seed::seed(ledger.conn_mut(), Timestamp::now(), &calendar).unwrap();
-    let mut app = App::new(ledger, paths(), config, TimeZone::UTC, false);
+    let mut app = App::new(setup(ledger, paths(), config));
     app.history_file = None;
     app
 }
@@ -397,7 +413,7 @@ fn the_hint_is_shown_once_per_ledger() {
     assert_eq!(app.ledger.meta(WELCOMED).unwrap().as_deref(), Some("1"));
     let ledger = Ledger::open_in_memory().unwrap();
     ledger.set_meta(WELCOMED, "1").unwrap();
-    let again = App::new(ledger, paths(), Config::default(), TimeZone::UTC, false);
+    let again = App::new(setup(ledger, paths(), Config::default()));
     assert_eq!(again.message, None);
 }
 
@@ -755,17 +771,13 @@ fn command_history_survives_a_restart_but_try_is_never_kept() {
     let dir = std::env::temp_dir().join(format!("spell-app-history-{}", std::process::id()));
     let paths = Paths {
         history_file: dir.join("history"),
+        lex_file: dir.join("lex.db"),
+        built_lex_file: dir.join("lex.db"),
         ..paths()
     };
     let start = |paths: &Paths| {
         let ledger = Ledger::open_in_memory().unwrap();
-        App::new(
-            ledger,
-            paths.clone(),
-            Config::default(),
-            TimeZone::UTC,
-            false,
-        )
+        App::new(setup(ledger, paths.clone(), Config::default()))
     };
     let mut first = start(&paths);
     command(&mut first, "set leader=,");
@@ -791,4 +803,5 @@ fn command_history_survives_a_restart_but_try_is_never_kept() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+mod capture;
 mod practice;
