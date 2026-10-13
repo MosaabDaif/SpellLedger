@@ -124,3 +124,77 @@ pub fn reviewed_on(conn: &Connection, word_id: i64, day: Date) -> rusqlite::Resu
         |r| r.get(0),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Ledger;
+
+    /// A word with these graded answers, oldest first (`true` = right).
+    fn word_with(answers: &[bool]) -> (Ledger, i64) {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let conn = ledger.conn();
+        conn.execute(
+            "INSERT INTO words (headword, origin, created_at) VALUES ('separate', 'builtin', 0)",
+            [],
+        )
+        .unwrap();
+        let id = conn.last_insert_rowid();
+        for (at, right) in answers.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO attempts (word_id, target, typed, correct, graded, context, at, day)
+                 VALUES (?1, 'separate', 'x', ?2, 1, 'practice', ?3, '2026-10-13')",
+                params![id, right, at as i64],
+            )
+            .unwrap();
+        }
+        (ledger, id)
+    }
+
+    fn mode(answers: &[bool]) -> Mode {
+        let (ledger, id) = word_with(answers);
+        mode_of(ledger.conn(), id).unwrap()
+    }
+
+    #[test]
+    fn the_mode_follows_the_graded_history() {
+        assert_eq!(mode(&[]), Mode::Study, "never tried: study it first");
+        assert_eq!(
+            mode(&[false]),
+            Mode::Recall,
+            "one miss (the seeded outline): recall"
+        );
+        assert_eq!(mode(&[true]), Mode::Recall);
+        assert_eq!(
+            mode(&[true, false]),
+            Mode::Recall,
+            "one miss after a success"
+        );
+        assert_eq!(
+            mode(&[true, false, false]),
+            Mode::Study,
+            "missed twice in a row"
+        );
+        assert_eq!(
+            mode(&[false, false, true]),
+            Mode::Recall,
+            "a success lifts it again"
+        );
+    }
+
+    #[test]
+    fn ungraded_attempts_do_not_count() {
+        let (ledger, id) = word_with(&[true, false, false]);
+        // A retype after the misses is right, but it's a copy: still Study.
+        ledger
+            .conn()
+            .execute(
+                "INSERT INTO attempts (word_id, target, typed, correct, graded, context, at, day)
+                 VALUES (?1, 'separate', 'separate', 1, 0, 'practice', 99, '2026-10-13')",
+                [id],
+            )
+            .unwrap();
+        assert_eq!(mode_of(ledger.conn(), id).unwrap(), Mode::Study);
+        assert!(missed_twice(ledger.conn(), id).unwrap());
+    }
+}

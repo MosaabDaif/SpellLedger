@@ -83,6 +83,16 @@ fn forms(word: &str) -> Vec<String> {
     forms
 }
 
+/// Whether `text` gives the spelling of `word` away even after masking: it contains
+/// the word's stem (the word less its last two letters, at least four), as
+/// "travelling" does for traveller and "centimetres" for metre.
+pub fn gives_away(text: &str, word: &str) -> bool {
+    let lower: String = word.chars().map(fold).collect();
+    let n = lower.chars().count();
+    let stem: String = lower.chars().take(n.saturating_sub(2).max(4)).collect();
+    text.chars().map(fold).collect::<String>().contains(&stem)
+}
+
 /// Lower-case, with a curly apostrophe read as a straight one.
 fn fold(c: char) -> char {
     match c {
@@ -150,6 +160,18 @@ mod tests {
         );
         assert_eq!(cloze("It\u{2019}s late.", "it's").unwrap(), "___ late.");
         assert_eq!(cloze("Its colour faded.", "it's"), None);
+    }
+
+    #[test]
+    fn a_stem_left_in_the_text_gives_the_word_away() {
+        let gapped = cloze("The traveller was travelling light.", "traveller").unwrap();
+        assert_eq!(gapped, "The _________ was travelling light.");
+        assert!(
+            gives_away(&gapped, "traveller"),
+            "travelling spells the double l"
+        );
+        assert!(gives_away("equal to 100 centimetres", "metre"));
+        assert!(!gives_away("someone on a journey", "traveller"));
     }
 
     #[test]

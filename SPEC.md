@@ -188,7 +188,7 @@ A word moves up a mode after consecutive successes and down after a miss. The mo
 - Ratings: wrong → Again; correct with a hint → Hard; correct → Good; Easy only by manual override (`4`).
 - Use the `fsrs` crate's next-state calculation with desired retention 0.90 (configurable).
 - A card gets at most one graded FSRS review per day: its first Recall or Listen answer that day. Study and re-shows after a miss are ungraded.
-- No clock-based learning or relearning steps: the re-show later in the session does that job. Intervals are at least one day, and cards are due on a day.
+- No clock-based learning or relearning steps: the re-show later in the session does that job. Intervals are at least one day, a miss (Again) is always due again the next day, and cards are due on a day.
 - A day starts at `day_starts` (default 04:00 local time), for FSRS and for every "today" in the app.
 - Store every review, and every attempt graded or not, so an optimiser can be added later and could use same-day data. Don't build the optimiser now.
 

@@ -221,13 +221,14 @@ mod tests {
             // The Recall card shows the definition before I answer, so it mustn't
             // give the word away.
             // Not even inside another word: "centimetres" would spell metre's -re.
-            let stem: String = {
-                let lower = w.headword.to_lowercase();
-                let n = lower.chars().count();
-                lower.chars().take(n.saturating_sub(2).max(4)).collect()
-            };
-            if w.definition.to_lowercase().contains(&stem) {
+            if crate::cloze::gives_away(&w.definition, &w.headword) {
                 leaks.push(format!("{}: {}", w.headword, w.definition));
+            }
+            // The Recall sentence gaps the word; the rest of it mustn't spell it either
+            // ("travelling" elsewhere in traveller's sentence).
+            let gapped = crate::cloze::cloze(&w.example, &w.headword).unwrap_or_default();
+            if crate::cloze::gives_away(&gapped, &w.headword) {
+                leaks.push(format!("{} (sentence): {gapped}", w.headword));
             }
             if let Some(us) = &w.us_form {
                 assert_ne!(us, &w.headword, "{}: us form differs", w.headword);
@@ -235,7 +236,7 @@ mod tests {
         }
         assert!(
             leaks.is_empty(),
-            "definitions that give the spelling away: {leaks:#?}"
+            "definitions and sentences that give the spelling away: {leaks:#?}"
         );
     }
 

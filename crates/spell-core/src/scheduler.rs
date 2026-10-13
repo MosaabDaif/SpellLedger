@@ -5,7 +5,8 @@
 //!   that day. Study, and re-shows after a miss, are never reviews. (The caller decides
 //!   whether an answer is graded; this module only schedules.)
 //! - No minute-long learning steps: the re-show later in the session does that job.
-//!   Every interval is at least one day, and a card is due on a day.
+//!   Every interval is at least one day, a miss is due again the next day, and a card
+//!   is due on a day.
 //! - Ratings: wrong is Again; right with a hint is Hard; hints covering half the word
 //!   or more are Again (that's giving up); right is Good. Easy only comes from the 1-4
 //!   override on the result screen.
@@ -132,8 +133,13 @@ impl Scheduler {
             Rating::Good => next.good,
             Rating::Easy => next.easy,
         };
-        // At least a day: anything shorter is the in-session re-show's job.
-        let interval_days = (item.interval.round() as i64).max(1);
+        // At least a day: anything shorter is the in-session re-show's job. A miss
+        // comes back the next day, whatever FSRS would allow a well-known word: that
+        // day is the relearning step. Its memory state is still FSRS's.
+        let interval_days = match rating {
+            Rating::Again => 1,
+            _ => (item.interval.round() as i64).max(1),
+        };
         Scheduled {
             memory: Memory {
                 stability: f64::from(item.memory.stability),
@@ -216,7 +222,11 @@ mod tests {
             Rating::Again,
         );
         assert!(s.memory.stability < 40.0);
-        assert!(s.interval_days < 10, "{s:?}");
+        assert!(
+            s.memory.stability > 1.5,
+            "FSRS keeps some memory of a known word"
+        );
+        assert_eq!(s.interval_days, 1, "but a miss comes back tomorrow");
     }
 
     #[test]
