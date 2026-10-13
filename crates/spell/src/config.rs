@@ -349,7 +349,10 @@ mod tests {
             "init.lua",
         );
         assert_eq!(config.options.session_size, 7);
-        assert_eq!(config.options.new_per_day, 10);
+        assert_eq!(
+            config.options.new_per_day, 20,
+            "the default: line 4 never ran"
+        );
         assert_eq!(config.problems.len(), 1);
         assert!(
             config.problems[0].contains("init.lua:3:"),

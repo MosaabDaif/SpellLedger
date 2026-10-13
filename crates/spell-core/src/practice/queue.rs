@@ -13,8 +13,13 @@
 //! sorts first.
 //!
 //! A batch is at most `session_size` words. After a long break that means the backlog
-//! spreads over the next few days instead of arriving at once. When nothing is due and
-//! no new words are left, the batch is my weakest words, never an empty screen.
+//! spreads over the next few days instead of arriving at once.
+//!
+//! When nothing is due and today's new words are used up (coming back later the same
+//! day), the batch is more new words, beyond `new_per_day`: FSRS has nothing to review
+//! before tomorrow, and repeating words just done would only look like forgetting.
+//! Only when no new words are left at all is it my weakest words. Never an empty
+//! screen.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -43,11 +48,23 @@ pub struct Limits {
     pub new_per_day: u32,
 }
 
+/// How a batch was filled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fill {
+    /// Due words, then new ones within the day's limit (or a pack, or captures).
+    #[default]
+    Normal,
+    /// Nothing was due and today's new words were used up: more new words, beyond
+    /// the limit.
+    MoreNew,
+    /// Nothing due and no new words left at all: the weakest words.
+    Weakest,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Batch {
     pub words: Vec<i64>,
-    /// Nothing was due and no new words were left, so these are the weakest words.
-    pub weakest: bool,
+    pub fill: Fill,
 }
 
 /// A candidate card and what it sorts by.
@@ -81,7 +98,7 @@ pub fn build(
                     .filter(|id| !seen.contains(id))
                     .take(size)
                     .collect(),
-                weakest: false,
+                fill: Fill::Normal,
             });
         }
     };
@@ -104,12 +121,11 @@ pub fn build(
         Selection::Pack(_) | Selection::Captured { .. } => size,
     };
     let room = size.saturating_sub(words.len()).min(new_allowed);
-    words.extend(
-        new_words(conn, pack)?
-            .into_iter()
-            .filter(|id| !seen.contains(id))
-            .take(room),
-    );
+    let unseen_new: Vec<i64> = new_words(conn, pack)?
+        .into_iter()
+        .filter(|id| !seen.contains(id))
+        .collect();
+    words.extend(unseen_new.iter().copied().take(room));
 
     match selection {
         // A pack drill fills up with the pack's other words, weakest first.
@@ -124,9 +140,14 @@ pub fn build(
             );
             Ok(Batch {
                 words,
-                weakest: false,
+                fill: Fill::Normal,
             })
         }
+        // Nothing due and the limit used: more new words, beyond it.
+        Selection::Daily if words.is_empty() && !unseen_new.is_empty() => Ok(Batch {
+            words: unseen_new.into_iter().take(size).collect(),
+            fill: Fill::MoreNew,
+        }),
         Selection::Daily if words.is_empty() => {
             let mut weakest: Vec<&Candidate> = if cards.is_empty() {
                 all.iter().collect()
@@ -136,12 +157,12 @@ pub fn build(
             weakest.sort_by(|a, b| b.urgency.partial_cmp(&a.urgency).unwrap_or(Ordering::Equal));
             Ok(Batch {
                 words: weakest.iter().map(|c| c.word_id).take(size).collect(),
-                weakest: true,
+                fill: Fill::Weakest,
             })
         }
         Selection::Daily => Ok(Batch {
             words,
-            weakest: false,
+            fill: Fill::Normal,
         }),
     }
 }
@@ -328,7 +349,7 @@ mod tests {
         f.miss(slip);
         let batch = f.build(limits(20, 10), &Selection::Daily, &[]);
         assert_eq!(batch.words, vec![slip, due, new]);
-        assert!(!batch.weakest);
+        assert_eq!(batch.fill, Fill::Normal);
     }
 
     #[test]
@@ -439,6 +460,25 @@ mod tests {
         );
     }
 
+    /// Back later the same day: nothing due, today's new words done. More new words,
+    /// not the ones just practised again.
+    #[test]
+    fn nothing_due_and_the_limit_used_gives_more_new_words() {
+        let f = Fixture::new();
+        let done = f.word("done", "builtin", "[]");
+        f.reviewed(done, 2.0, "2026-10-13", "2026-10-15");
+        let fresh: Vec<i64> = (0..3)
+            .map(|i| f.word(&format!("fresh{i}"), "builtin", "[]"))
+            .collect();
+        let batch = f.build(limits(2, 0), &Selection::Daily, &[]);
+        assert_eq!(batch.fill, Fill::MoreNew);
+        assert_eq!(
+            batch.words,
+            fresh[..2],
+            "a session's worth, beyond the limit"
+        );
+    }
+
     #[test]
     fn nothing_due_gives_the_weakest_words() {
         let f = Fixture::new();
@@ -448,7 +488,7 @@ mod tests {
         f.reviewed(weak, 2.0, "2026-10-12", "2026-10-14");
         let batch = f.build(limits(20, 0), &Selection::Daily, &[]);
         assert_eq!(batch.words, vec![weak, strong]);
-        assert!(batch.weakest);
+        assert_eq!(batch.fill, Fill::Weakest);
         let next = f.build(limits(20, 0), &Selection::Daily, &[weak]);
         assert_eq!(
             next.words,

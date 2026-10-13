@@ -39,8 +39,8 @@ fn the_first_card_is_outline_in_recall_ready_to_type() {
     assert_eq!(app.mode(), Mode::Insert);
     assert_eq!(
         app.status().position,
-        Some((1, 11)),
-        "outline and 10 new words"
+        Some((1, 20)),
+        "a full session: outline and 19 new words"
     );
 }
 
@@ -60,7 +60,7 @@ fn a_right_answer_shows_the_result_then_enter_goes_on() {
         "a new word, in Study"
     );
     assert_eq!(word(&app), "colour", "the first pack's first word");
-    assert_eq!(app.status().position, Some((2, 11)));
+    assert_eq!(app.status().position, Some((2, 20)));
 }
 
 #[test]
@@ -332,10 +332,15 @@ fn the_summary_comes_after_the_batch_and_enter_keeps_going() {
     assert_eq!(
         app.message,
         Some(Message::Info(
-            "Nothing due · practising your weakest words".into()
+            "Nothing due · 2 more new words, beyond today's 1".into()
         ))
     );
     assert!(app.shown().is_some(), "never an empty screen");
+    let word = app.shown().unwrap().card.headword.clone();
+    assert!(
+        !["outline", "colour"].contains(&word.as_str()),
+        "new words, not the ones just done: {word}"
+    );
 }
 
 #[test]

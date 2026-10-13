@@ -48,7 +48,7 @@ impl Default for Options {
             theme: Theme::Terminal,
             leader: ' ',
             session_size: 20,
-            new_per_day: 10,
+            new_per_day: 20,
             retention: 0.90,
             spelling: Spelling::Ise,
             listen_after_days: 21,
@@ -134,7 +134,7 @@ pub const OPTIONS: &[OptionInfo] = &[
         name: "new_per_day",
         kind: Kind::Int,
         expected: "a whole number from 0 to 100",
-        summary: "new words per day (15 while a plan runs)",
+        summary: "new words per day (at least 15 while a plan runs)",
     },
     OptionInfo {
         name: "retention",
@@ -328,7 +328,7 @@ mod tests {
         assert_eq!(o.theme, Theme::Terminal);
         assert_eq!(o.leader, ' ');
         assert_eq!(o.session_size, 20);
-        assert_eq!(o.new_per_day, 10);
+        assert_eq!(o.new_per_day, 20);
         assert_eq!(o.retention, 0.90);
         assert_eq!(o.spelling, Spelling::Ise);
         assert_eq!(o.listen_after_days, 21);

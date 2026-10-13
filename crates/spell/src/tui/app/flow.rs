@@ -16,7 +16,7 @@ use spell_core::cloze;
 use spell_core::db::SqlResult;
 use spell_core::grade::{self, Rules};
 use spell_core::options as spelling;
-use spell_core::practice::{self, Mode, Selection, Show, Unrated, card, queue, record};
+use spell_core::practice::{self, Fill, Mode, Selection, Show, Unrated, card, queue, record};
 use spell_core::scheduler::Scheduler;
 
 use super::super::practice::{Practice, Screen, Shown, rating_of};
@@ -70,8 +70,16 @@ impl App {
         );
         match batch {
             Ok(batch) => {
-                if batch.weakest && !batch.words.is_empty() {
-                    self.info("Nothing due · practising your weakest words");
+                match batch.fill {
+                    Fill::MoreNew => self.info(&format!(
+                        "Nothing due · {} more new words, beyond today's {}",
+                        batch.words.len(),
+                        self.options.new_per_day
+                    )),
+                    Fill::Weakest if !batch.words.is_empty() => {
+                        self.info("Nothing due · practising your weakest words")
+                    }
+                    _ => {}
                 }
                 self.practice.session.start_batch(&batch.words);
                 if batch.words.is_empty() {

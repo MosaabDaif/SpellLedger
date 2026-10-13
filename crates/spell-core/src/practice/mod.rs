@@ -13,6 +13,6 @@ pub mod record;
 pub mod session;
 
 pub use card::{Card, Mode};
-pub use queue::{Batch, Limits, Selection};
+pub use queue::{Batch, Fill, Limits, Selection};
 pub use record::{Answer, Judge, Outcome, Review, Unrated};
 pub use session::{Session, Show, Showing, Summary};

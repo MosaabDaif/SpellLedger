@@ -140,7 +140,7 @@ local s = require("spell")
 s.opt.theme = "terminal"          -- or "catppuccin"
 s.opt.leader = " "
 s.opt.session_size = 20
-s.opt.new_per_day = 10            -- rises to 15 while a plan runs
+s.opt.new_per_day = 20            -- at least 15 while a plan runs
 s.opt.retention = 0.90
 s.opt.spelling = "ise"            -- or "oxford": accepts -ize, still requires -yse
 s.opt.listen_after_days = 21
@@ -163,7 +163,7 @@ s.keymap.set("n", "<leader>h", "hint")
 
 - A batch is `session_size` words (first presentations; re-shows don't count in `3/20`). When the batch and its re-shows are done, show a short summary: right first time (the first Recall answer), words to watch, and how many are due tomorrow. `Enter` builds the next batch; `:q` stops.
 - After a break, never dump the whole backlog. Each session still has `session_size` cards, picked by lowest recall probability, so overdue words spread over the next few days.
-- If nothing is due and the new-word limit is used up, start my weakest words automatically (`Nothing due · practising your weakest words`), unseen ones first. Never show an empty screen.
+- If nothing is due and the new-word limit is used up (coming back later the same day), start more new words automatically, beyond the limit (`Nothing due · 20 more new words, beyond today's 20`): FSRS has nothing to review before tomorrow, and repeating the words just done would look like forgetting them. Only when no new words are left at all, start my weakest words (`Nothing due · practising your weakest words`), unseen ones first. Never show an empty screen.
 - Save every answer immediately, so `:q` or `Ctrl-c` can quit at any moment without losing anything.
 
 **First run:** create the database, seed the built-in packs, put "outline" in the error log as entry #1 (I wrote it as "out line"), show the start hint, and go straight to practice.
@@ -271,7 +271,7 @@ And these panels:
 
 - `:plan start` begins the programme and `:plan stop` ends it early. Day N counts from the start; missing a day doesn't skip content. The statusline shows the day only while the plan runs.
 - `:plan` shows today's five blocks with ○ / ◐ / ● and the minutes spent: reviews 15–20, pattern of the day 20 (rule card, then look-cover-write-check on that day's pack), listening 20–25 (skipped while listening isn't built or no TTS engine is available), writing 15, log errors 5–10.
-- While a plan runs, the day's pack feeds practice and `new_per_day` rises to 15.
+- While a plan runs, the day's pack feeds practice and `new_per_day` is at least 15.
 - After day 14, show the comparison report and return to everyday mode. The pattern packs stay available with `:practice <pack>`.
 
 **`:test`:** the same 100 words every time (picked once with a stored seed, spread across categories), shown as Recall cards with audio when TTS is available, plus a 300-word writing task. The plan runs it on days 1, 7 and 14; afterwards I can retake it any time, for example monthly. The report compares every run: score per category, words fixed or regressed, errors per 100 words, and repeat errors.
