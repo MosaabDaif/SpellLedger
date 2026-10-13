@@ -1,100 +1,78 @@
 //! The numbers in the statusline: due cards, new words left today, today's misses,
 //! and days practised in the last week.
 
-use jiff::{Span, Timestamp, tz::TimeZone};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use rusqlite::{Connection, named_params};
+
+use crate::day;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StatusCounts {
     pub due: u32,
     pub new_left: u32,
     pub misses_today: u32,
-    /// Distinct days with at least one review, today and the 6 days before (`5/7d`).
+    /// Days with at least one review, today and the 6 days before (`5/7d`).
     pub days_practised: u32,
-}
-
-/// The start of the local day containing `now`, and the start of the next day.
-///
-/// Uses calendar days in `tz`, so a 23- or 25-hour day around a clock change still
-/// counts as one day.
-pub fn day_bounds(now: Timestamp, tz: &TimeZone) -> (Timestamp, Timestamp) {
-    // jiff only fails here for dates near year 9999, which a real clock never reports.
-    let today = now
-        .to_zoned(tz.clone())
-        .start_of_day()
-        .expect("clock within jiff's range");
-    let tomorrow = today
-        .tomorrow()
-        .and_then(|t| t.start_of_day())
-        .expect("clock within jiff's range");
-    (today.timestamp(), tomorrow.timestamp())
 }
 
 /// Counts for the statusline at `now`.
 ///
 /// `new_per_day` is the effective limit (the caller raises it while a plan runs).
 /// Review cards are due for the whole of their due day; learning steps are minutes
-/// long, so those are due only once their time has passed.
+/// long, so those are due only once their time has passed. Deleted words don't count.
 pub fn status_counts(
     conn: &Connection,
     now: Timestamp,
     tz: &TimeZone,
     new_per_day: u32,
 ) -> rusqlite::Result<StatusCounts> {
-    let (today, tomorrow) = day_bounds(now, tz);
+    let today = day::day_of(now, tz);
+    let (today_start, tomorrow_start) = day::bounds(today, tz);
+    let week_ago = today
+        .checked_sub(jiff::Span::new().days(7))
+        .expect("clock within jiff's range");
     let count = |sql: &str, params: &[(&str, &dyn rusqlite::ToSql)]| -> rusqlite::Result<u32> {
         conn.query_row(sql, params, |row| row.get(0))
     };
 
+    // Cards whose word hasn't been deleted.
+    const LIVE: &str = "cards c JOIN words w ON w.id = c.word_id AND w.deleted_at IS NULL";
+
     let due = count(
-        "SELECT count(*) FROM cards
-         WHERE suspended = 0
-           AND ((state = 'review' AND due < :tomorrow)
-             OR (state IN ('learning', 'relearning') AND due <= :now))",
-        named_params! { ":tomorrow": tomorrow.as_second(), ":now": now.as_second() },
+        &format!(
+            "SELECT count(*) FROM {LIVE}
+             WHERE c.suspended = 0
+               AND ((c.state = 'review' AND c.due < :tomorrow)
+                 OR (c.state IN ('learning', 'relearning') AND c.due <= :now))"
+        ),
+        named_params! { ":tomorrow": tomorrow_start.as_second(), ":now": now.as_second() },
     )?;
     let new_available = count(
-        "SELECT count(*) FROM cards WHERE suspended = 0 AND state = 'new'",
+        &format!("SELECT count(*) FROM {LIVE} WHERE c.suspended = 0 AND c.state = 'new'"),
         &[],
     )?;
     let introduced_today = count(
         "SELECT count(*) FROM cards WHERE introduced_at >= :today",
-        named_params! { ":today": today.as_second() },
+        named_params! { ":today": today_start.as_second() },
     )?;
+    // The seeded 'outline' is in the error log but isn't a miss I made today.
     let misses_today = count(
-        "SELECT count(*) FROM attempts WHERE correct = 0 AND counted = 1 AND at >= :today",
-        named_params! { ":today": today.as_second() },
+        "SELECT count(*) FROM attempts
+         WHERE day = :today AND correct = 0 AND graded = 1 AND context != 'seed'",
+        named_params! { ":today": day::key(today) },
+    )?;
+    let days_practised = count(
+        "SELECT count(DISTINCT day) FROM reviews WHERE day > :week_ago AND day <= :today",
+        named_params! { ":week_ago": day::key(week_ago), ":today": day::key(today) },
     )?;
 
     Ok(StatusCounts {
         due,
         new_left: new_available.min(new_per_day.saturating_sub(introduced_today)),
         misses_today,
-        days_practised: days_practised(conn, now, tz)?,
+        days_practised,
     })
-}
-
-/// Distinct local days with a review, over today and the 6 days before it.
-fn days_practised(conn: &Connection, now: Timestamp, tz: &TimeZone) -> rusqlite::Result<u32> {
-    let today = now
-        .to_zoned(tz.clone())
-        .start_of_day()
-        .expect("clock within jiff's range");
-    let week_start = today
-        .checked_sub(Span::new().days(6))
-        .expect("clock within jiff's range");
-
-    let mut stmt = conn.prepare("SELECT at FROM reviews WHERE at >= ?1")?;
-    let mut days = std::collections::BTreeSet::new();
-    for at in stmt.query_map([week_start.timestamp().as_second()], |row| {
-        row.get::<_, i64>(0)
-    })? {
-        // Reviews written by a later clock (a bad timestamp) can't break the count.
-        if let Ok(ts) = Timestamp::from_second(at?) {
-            days.insert(ts.to_zoned(tz.clone()).date());
-        }
-    }
-    Ok(days.len().min(7) as u32)
 }
 
 #[cfg(test)]
@@ -105,9 +83,20 @@ mod tests {
     const HOUR: i64 = 3600;
     const DAY: i64 = 24 * HOUR;
 
-    /// 2026-10-12 10:00 UTC.
-    fn noon_ish() -> Timestamp {
+    /// 2026-10-12 10:00 UTC: the day 2026-10-12 runs from 04:00 to 04:00 UTC.
+    fn now() -> Timestamp {
         "2026-10-12T10:00:00Z".parse().unwrap()
+    }
+
+    fn insert_word(ledger: &Ledger, word: &str) -> i64 {
+        ledger
+            .conn()
+            .execute(
+                "INSERT INTO words (headword, origin, created_at) VALUES (?1, 'builtin', 0)",
+                [word],
+            )
+            .unwrap();
+        ledger.conn().last_insert_rowid()
     }
 
     fn insert_card(
@@ -116,54 +105,61 @@ mod tests {
         state: &str,
         due: Option<i64>,
         introduced_at: Option<i64>,
-    ) {
-        let conn = ledger.conn();
-        conn.execute(
-            "INSERT INTO words (headword, origin, created_at) VALUES (?1, 'builtin', 0)",
-            [word],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO cards (word_id, state, due, introduced_at) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![conn.last_insert_rowid(), state, due, introduced_at],
-        )
-        .unwrap();
+    ) -> i64 {
+        let id = insert_word(ledger, word);
+        ledger
+            .conn()
+            .execute(
+                "INSERT INTO cards (word_id, state, due, introduced_at) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![id, state, due, introduced_at],
+            )
+            .unwrap();
+        id
     }
 
-    #[test]
-    fn day_bounds_follow_the_local_calendar() {
-        // A POSIX rule for UK time, so the test doesn't need a tz database
-        // (the Nix build sandbox has none).
-        let tz = TimeZone::posix("GMT0BST,M3.5.0/1,M10.5.0").unwrap();
-        // 2026-10-25 is the day the UK clocks go back: 25 hours long.
-        let now: Timestamp = "2026-10-25T12:00:00Z".parse().unwrap();
-        let (start, end) = day_bounds(now, &tz);
-        assert_eq!(end.as_second() - start.as_second(), 25 * HOUR);
+    fn counts(ledger: &Ledger, new_per_day: u32) -> StatusCounts {
+        status_counts(ledger.conn(), now(), &TimeZone::UTC, new_per_day).unwrap()
     }
 
     #[test]
     fn empty_ledger_counts_nothing() {
         let ledger = Ledger::open_in_memory().unwrap();
-        let counts = status_counts(ledger.conn(), noon_ish(), &TimeZone::UTC, 10).unwrap();
-        assert_eq!(counts, StatusCounts::default());
+        assert_eq!(counts(&ledger, 10), StatusCounts::default());
     }
 
     #[test]
     fn reviews_are_due_all_day_but_learning_steps_only_when_reached() {
         let ledger = Ledger::open_in_memory().unwrap();
-        let now = noon_ish().as_second();
+        let now = now().as_second();
         insert_card(&ledger, "a", "review", Some(now + 6 * HOUR), None); // later today
-        insert_card(&ledger, "b", "review", Some(now + DAY), None); // tomorrow
-        insert_card(&ledger, "c", "learning", Some(now - 60), None); // step passed
-        insert_card(&ledger, "d", "relearning", Some(now + 600), None); // in 10 minutes
-        let counts = status_counts(ledger.conn(), noon_ish(), &TimeZone::UTC, 10).unwrap();
-        assert_eq!(counts.due, 2);
+        insert_card(&ledger, "b", "review", Some(now + 17 * HOUR), None); // 03:00 tomorrow: still today
+        insert_card(&ledger, "c", "review", Some(now + 19 * HOUR), None); // 05:00 tomorrow
+        insert_card(&ledger, "d", "learning", Some(now - 60), None); // step passed
+        insert_card(&ledger, "e", "relearning", Some(now + 600), None); // in 10 minutes
+        assert_eq!(counts(&ledger, 10).due, 3);
+    }
+
+    #[test]
+    fn deleted_and_suspended_words_are_not_due() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let deleted = insert_card(&ledger, "gone", "review", Some(0), None);
+        let suspended = insert_card(&ledger, "paused", "review", Some(0), None);
+        insert_card(&ledger, "kept", "review", Some(0), None);
+        let conn = ledger.conn();
+        conn.execute("UPDATE words SET deleted_at = 1 WHERE id = ?1", [deleted])
+            .unwrap();
+        conn.execute(
+            "UPDATE cards SET suspended = 1 WHERE word_id = ?1",
+            [suspended],
+        )
+        .unwrap();
+        assert_eq!(counts(&ledger, 10).due, 1);
     }
 
     #[test]
     fn new_left_respects_the_daily_limit() {
         let ledger = Ledger::open_in_memory().unwrap();
-        let now = noon_ish().as_second();
+        let now = now().as_second();
         for i in 0..5 {
             insert_card(&ledger, &format!("new{i}"), "new", None, None);
         }
@@ -184,45 +180,60 @@ mod tests {
             Some(now + DAY),
             Some(now - DAY),
         );
-        let counts = status_counts(ledger.conn(), noon_ish(), &TimeZone::UTC, 4).unwrap();
-        assert_eq!(counts.new_left, 1, "limit 4, 3 already introduced today");
-        let counts = status_counts(ledger.conn(), noon_ish(), &TimeZone::UTC, 10).unwrap();
-        assert_eq!(counts.new_left, 5, "only 5 new cards exist");
+        assert_eq!(
+            counts(&ledger, 4).new_left,
+            1,
+            "limit 4, 3 introduced today"
+        );
+        assert_eq!(counts(&ledger, 10).new_left, 5, "only 5 new cards exist");
     }
 
     #[test]
-    fn misses_and_days_practised() {
+    fn misses_today_count_graded_misses_but_not_the_seed() {
         let ledger = Ledger::open_in_memory().unwrap();
-        insert_card(&ledger, "weird", "review", Some(0), None);
-        let now = noon_ish().as_second();
+        let id = insert_word(&ledger, "weird");
         let conn = ledger.conn();
-        for (correct, counted, at) in [
-            (0, 1, now - HOUR),
-            (0, 0, now - HOUR),
-            (1, 1, now),
-            (0, 1, now - DAY),
+        // (correct, graded, context, day)
+        for (correct, graded, context, day) in [
+            (0, 1, "practice", "2026-10-12"), // counts
+            (0, 0, "practice", "2026-10-12"), // a repeat in the session
+            (1, 1, "practice", "2026-10-12"), // right
+            (0, 1, "try", "2026-10-12"),      // counts
+            (0, 1, "seed", "2026-10-12"),     // the seeded 'outline'
+            (0, 1, "practice", "2026-10-11"), // yesterday
         ] {
             conn.execute(
-                "INSERT INTO attempts (word_id, target, typed, correct, context, counted, at)
-                 VALUES (1, 'weird', 'wierd', ?1, 'practice', ?2, ?3)",
-                rusqlite::params![correct, counted, at],
+                "INSERT INTO attempts (word_id, target, typed, correct, graded, context, at, day)
+                 VALUES (?1, 'weird', 'wierd', ?2, ?3, ?4, 0, ?5)",
+                rusqlite::params![id, correct, graded, context, day],
             )
             .unwrap();
         }
-        // Reviews today (twice), 3 days ago, 6 days ago, and 7 days ago (outside the week).
-        for at in [now, now - HOUR, now - 3 * DAY, now - 6 * DAY, now - 7 * DAY] {
-            conn.execute(
-                "INSERT INTO reviews (word_id, at, rating, state_before, stability, difficulty, due, mode)
-                 VALUES (1, ?1, 3, 'review', 1.0, 5.0, ?1, 'recall')",
-                [at],
-            )
-            .unwrap();
+        assert_eq!(counts(&ledger, 10).misses_today, 2);
+    }
+
+    #[test]
+    fn days_practised_counts_distinct_days_in_the_last_week() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let id = insert_word(&ledger, "weird");
+        // Today twice, 3 and 6 days ago, and 7 days ago (outside the week).
+        for day in [
+            "2026-10-12",
+            "2026-10-12",
+            "2026-10-09",
+            "2026-10-06",
+            "2026-10-05",
+        ] {
+            ledger
+                .conn()
+                .execute(
+                    "INSERT INTO reviews (word_id, at, day, rating, mode, state_before,
+                                          stability, difficulty, due)
+                     VALUES (?1, 0, ?2, 3, 'recall', 'review', 1.0, 5.0, 0)",
+                    rusqlite::params![id, day],
+                )
+                .unwrap();
         }
-        let counts = status_counts(conn, noon_ish(), &TimeZone::UTC, 10).unwrap();
-        assert_eq!(
-            counts.misses_today, 1,
-            "uncounted and yesterday's misses excluded"
-        );
-        assert_eq!(counts.days_practised, 3);
+        assert_eq!(counts(&ledger, 10).days_practised, 3);
     }
 }

@@ -4,7 +4,7 @@ mod migrations;
 
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 pub use migrations::{SCHEMA_VERSION, schema_version};
 
@@ -20,6 +20,10 @@ pub enum DbError {
          update spell before opening it"
     )]
     TooNew { found: u32, supported: u32 },
+    #[error(
+        "migration {version} left {rows} rows pointing at rows that don't exist; nothing was changed"
+    )]
+    BrokenKeys { version: u32, rows: u32 },
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -27,7 +31,6 @@ pub enum DbError {
 /// An open, migrated ledger.
 pub struct Ledger {
     conn: Connection,
-    first_run: bool,
 }
 
 impl Ledger {
@@ -56,16 +59,30 @@ impl Ledger {
         conn.pragma_update(None, "foreign_keys", true)?;
         // Wait up to 5 s for a writer in another process instead of failing at once.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        let start = migrations::migrate(&mut conn)?;
-        Ok(Ledger {
-            conn,
-            first_run: start == 0,
-        })
+        migrations::migrate(&mut conn)?;
+        Ok(Ledger { conn })
     }
 
-    /// True when this open created the schema, which means the ledger is brand new.
-    pub fn first_run(&self) -> bool {
-        self.first_run
+    /// Reads a value from the `meta` table.
+    ///
+    /// One-off events (the first-run hint, seeding the packs) are recorded here rather
+    /// than inferred from "this process created the file": `spell add` from a shell may
+    /// be what creates it.
+    pub fn meta(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        self.conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
     }
 
     pub fn conn(&self) -> &Connection {
@@ -88,7 +105,7 @@ mod tests {
     fn open_creates_the_directory_and_uses_wal() {
         let path = temp_db("wal");
         let ledger = Ledger::open(&path).unwrap();
-        assert!(ledger.first_run());
+        ledger.set_meta("welcomed", "1").unwrap();
         let mode: String = ledger
             .conn()
             .pragma_query_value(None, "journal_mode", |row| row.get(0))
@@ -97,7 +114,12 @@ mod tests {
         drop(ledger);
 
         let again = Ledger::open(&path).unwrap();
-        assert!(!again.first_run(), "second open is not a first run");
+        assert_eq!(
+            again.meta("welcomed").unwrap().as_deref(),
+            Some("1"),
+            "meta survives a reopen"
+        );
+        assert_eq!(again.meta("missing").unwrap(), None);
         drop(again);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -130,13 +152,14 @@ mod tests {
         id
     }
 
-    fn attempt(ledger: &Ledger, word_id: i64, typed: &str, correct: bool, counted: bool, at: i64) {
+    fn attempt(ledger: &Ledger, word_id: i64, typed: &str, correct: bool, graded: bool, at: i64) {
         ledger
             .conn()
             .execute(
-                "INSERT INTO attempts (word_id, target, typed, correct, context, counted, at)
-                 VALUES (?1, (SELECT headword FROM words WHERE id = ?1), ?2, ?3, 'practice', ?4, ?5)",
-                rusqlite::params![word_id, typed, correct, counted, at],
+                "INSERT INTO attempts (word_id, target, typed, correct, graded, context, at, day)
+                 VALUES (?1, (SELECT headword FROM words WHERE id = ?1), ?2, ?3, ?4, 'practice', ?5,
+                         '2026-10-12')",
+                rusqlite::params![word_id, typed, correct, graded, at],
             )
             .unwrap();
     }
@@ -202,6 +225,28 @@ mod tests {
         assert!(log_row(&ledger, id).unwrap().2);
         attempt(&ledger, id, "rythym", false, true, 5);
         assert_eq!(log_row(&ledger, id), Some((2, "rythym".into(), false)));
+    }
+
+    #[test]
+    fn deleted_words_leave_the_log_but_keep_their_history() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let id = add_word(&ledger, "seperete", Some(1.0));
+        attempt(&ledger, id, "seprete", false, true, 1);
+        assert!(log_row(&ledger, id).is_some());
+        ledger
+            .conn()
+            .execute("UPDATE words SET deleted_at = 2 WHERE id = ?1", [id])
+            .unwrap();
+        assert_eq!(log_row(&ledger, id), None);
+        let kept: i64 = ledger
+            .conn()
+            .query_row(
+                "SELECT count(*) FROM attempts WHERE word_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1);
     }
 
     #[test]

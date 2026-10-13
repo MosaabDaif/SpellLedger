@@ -11,6 +11,7 @@ use spell_core::paths::Paths;
 use super::commands::COMMANDS;
 use super::keys::{Context, Keymap};
 use super::theme::Theme;
+use crate::config::Config;
 
 /// Width of the key column. Longer keys push their description to the next line.
 const KEY_WIDTH: usize = 22;
@@ -46,7 +47,7 @@ pub struct HelpDoc {
 }
 
 impl HelpDoc {
-    pub fn build(keymap: &Keymap, options: &Options, paths: &Paths) -> HelpDoc {
+    pub fn build(keymap: &Keymap, options: &Options, config: &Config, paths: &Paths) -> HelpDoc {
         let mut doc = HelpDoc {
             lines: Vec::new(),
             topics: Vec::new(),
@@ -69,6 +70,7 @@ impl HelpDoc {
             entry("Esc", "vim keys (NORMAL mode); i to type again"),
             entry(":q Enter", "quit; every answer is already saved"),
             entry("? or :help", "this help"),
+            HelpLine::Note(":commands work while typing too: an answer never contains ':'.".into()),
             HelpLine::Blank,
         ]);
 
@@ -90,16 +92,15 @@ impl HelpDoc {
 
         doc.topic("keys");
         doc.lines.push(HelpLine::Heading("Keys".into()));
-        for context in [Context::Answer, Context::Help] {
+        for context in Context::ALL {
             doc.lines.push(HelpLine::Note(context.title().into()));
             for (keys, desc) in keymap.help_rows(context) {
                 doc.lines.push(entry(&keys, desc));
             }
         }
-        doc.lines.push(HelpLine::Note("Everywhere".into()));
         doc.lines.extend([
-            entry("Esc Ctrl-[", "back to NORMAL"),
-            entry("Ctrl-c", "quit at any time"),
+            HelpLine::Note("Ctrl-[ is Esc. While typing, letters go into the box.".into()),
+            HelpLine::Note("Esc slow in tmux? Put `set -sg escape-time 10` in tmux.conf.".into()),
             HelpLine::Blank,
         ]);
 
@@ -116,6 +117,29 @@ impl HelpDoc {
                 &format!("{}; {}", info.summary, info.expected),
             ));
         }
+        doc.lines.push(HelpLine::Blank);
+
+        doc.topic("config");
+        doc.lines.push(HelpLine::Heading("Config".into()));
+        doc.lines.push(HelpLine::Note(
+            "init.lua is read at start-up and by :source.".into(),
+        ));
+        if config.problems.is_empty() {
+            doc.lines.push(HelpLine::Text("No problems.".into()));
+        }
+        for problem in &config.problems {
+            doc.lines.push(HelpLine::Text(format!("E: {problem}")));
+        }
+        if !config.mappings.is_empty() {
+            doc.lines.push(HelpLine::Note(
+                "Key mappings (read now, used from M1):".into(),
+            ));
+            for m in &config.mappings {
+                doc.lines
+                    .push(entry(&m.lhs, &format!("{} mode: {}", m.mode, m.rhs)));
+            }
+        }
+
         doc.lines.push(HelpLine::Blank);
 
         doc.topic("about");
@@ -153,6 +177,8 @@ impl HelpDoc {
 
     /// The line where a topic starts: an exact name, else the first topic it prefixes.
     fn find_topic(&self, query: &str) -> Option<usize> {
+        // `:help :set` is how vim names commands; the topic is plain `set`.
+        let query = query.strip_prefix(':').unwrap_or(query);
         let exact = self.topics.iter().find(|(name, _)| name == query);
         exact
             .or_else(|| self.topics.iter().find(|(name, _)| name.starts_with(query)))
@@ -163,11 +189,14 @@ impl HelpDoc {
 /// The open help page: the document and how far it's scrolled.
 pub struct HelpView {
     doc: HelpDoc,
-    /// First visible row, in wrapped rows.
+    /// First visible row, in wrapped rows at the last render's width.
     top: usize,
     /// The logical line the last search or topic jump landed on.
     marked: Option<usize>,
-    /// Size of the last render. Scrolling needs it; it's 0×0 until the first frame.
+    /// A logical line to bring to the top at the next render. Rows depend on the width,
+    /// which is only known when drawing, so jumps are settled there.
+    jump: Option<usize>,
+    /// Size of the last render; 0×0 until the first frame.
     width: usize,
     height: usize,
 }
@@ -184,6 +213,7 @@ impl HelpView {
             doc,
             top: 0,
             marked: None,
+            jump: None,
             width: 0,
             height: 0,
         }
@@ -225,11 +255,12 @@ impl HelpView {
     }
 
     /// Searches for `query` (case-insensitive), wrapping round the end like vim.
-    /// Starts after the last match, or at the top of the screen the first time.
+    /// Starts after the last match while it's on screen, otherwise at the top of the
+    /// screen, so `n` after scrolling searches on from what I'm looking at.
     pub fn search(&mut self, query: &str, forward: bool) -> SearchResult {
         let query = query.to_lowercase();
         let n = self.doc.lines.len();
-        let (start, skip_start) = match self.marked {
+        let (start, skip_start) = match self.marked.filter(|&line| self.on_screen(line)) {
             Some(line) => (line, true),
             None => (self.top_line(), false),
         };
@@ -255,12 +286,6 @@ impl HelpView {
         SearchResult::NotFound
     }
 
-    /// The logical line shown in the first visible row.
-    fn top_line(&self) -> usize {
-        let rows = self.rows(self.render_width());
-        rows.get(self.top).map_or(0, |row| row.line)
-    }
-
     /// The first visible row and the total, for the statusline (`help 12/80`).
     pub fn position(&self) -> (usize, usize) {
         let rows = self.rows(self.render_width());
@@ -268,10 +293,20 @@ impl HelpView {
     }
 
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
-        self.width = area.width as usize;
+        let width = area.width as usize;
+        // What to keep at the top: a pending jump or, after a resize, the line that
+        // was at the top (wrapping changes, so the old row number means nothing now).
+        let anchor = self
+            .jump
+            .take()
+            .or_else(|| (self.width != 0 && self.width != width).then(|| self.top_line()));
+        self.width = width;
         self.height = area.height as usize;
-        self.top = self.top.min(self.max_top());
-        let rows = self.rows(self.width);
+        let rows = self.rows(width);
+        if let Some(line) = anchor {
+            self.top = first_row_of(&rows, line);
+        }
+        self.top = self.top.min(rows.len().saturating_sub(self.height.max(1)));
         let visible: Vec<Line> = rows
             .into_iter()
             .skip(self.top)
@@ -283,9 +318,26 @@ impl HelpView {
 
     fn jump_to(&mut self, line: usize) {
         self.marked = Some(line);
+        self.jump = Some(line);
+        // Also scroll now, so the position is right before the next frame.
         let rows = self.rows(self.render_width());
-        let row = rows.iter().position(|r| r.line == line).unwrap_or(0);
-        self.top = row.min(self.max_top());
+        self.top = first_row_of(&rows, line).min(self.max_top());
+    }
+
+    /// The logical line shown in the first visible row.
+    fn top_line(&self) -> usize {
+        let rows = self.rows(self.render_width());
+        rows.get(self.top).map_or(0, |row| row.line)
+    }
+
+    /// Whether `line` starts inside the visible rows. Before the first frame nothing has
+    /// been shown, so everything counts as on screen.
+    fn on_screen(&self, line: usize) -> bool {
+        if self.height == 0 {
+            return true;
+        }
+        let row = first_row_of(&self.rows(self.render_width()), line);
+        (self.top..self.top + self.height).contains(&row)
     }
 
     fn max_top(&self) -> usize {
@@ -391,13 +443,18 @@ impl Row {
     }
 }
 
+/// The first screen row of logical line `line` (0 if it has none).
+fn first_row_of(rows: &[Row], line: usize) -> usize {
+    rows.iter().position(|row| row.line == line).unwrap_or(0)
+}
+
 /// Greedy word wrap by character count. Help text is plain ASCII plus a few
 /// single-width symbols (· ← ↓), so characters and columns agree.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(10);
     let mut out = Vec::new();
     let mut line = String::new();
-    for word in text.split(' ') {
+    for word in text.split(' ').flat_map(|w| split_long(w, width)) {
         let needed = if line.is_empty() {
             word.chars().count()
         } else {
@@ -409,10 +466,20 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         if !line.is_empty() {
             line.push(' ');
         }
-        line.push_str(word);
+        line.push_str(&word);
     }
     out.push(line);
     out
+}
+
+/// A word longer than the line (a long path) in line-sized pieces, so none of it is
+/// clipped off the edge.
+fn split_long(word: &str, width: usize) -> Vec<String> {
+    let chars: Vec<char> = word.chars().collect();
+    if chars.is_empty() {
+        return vec![String::new()];
+    }
+    chars.chunks(width).map(|c| c.iter().collect()).collect()
 }
 
 #[cfg(test)]
@@ -425,7 +492,12 @@ mod tests {
             config_file: PathBuf::from("/home/me/.config/spell-ledger/init.lua"),
             db_file: PathBuf::from("/home/me/.local/share/spell-ledger/ledger.db"),
         };
-        HelpDoc::build(&Keymap::default(), &Options::default(), &paths)
+        HelpDoc::build(
+            &Keymap::default(),
+            &Options::default(),
+            &Config::default(),
+            &paths,
+        )
     }
 
     #[test]
@@ -488,5 +560,9 @@ mod tests {
     fn wrap_breaks_at_spaces() {
         assert_eq!(wrap("one two three four", 10), ["one two", "three four"]);
         assert_eq!(wrap("", 10), [""]);
+        assert_eq!(
+            wrap("at /home/me/.local/share", 10),
+            ["at", "/home/me/.", "local/shar", "e"]
+        );
     }
 }

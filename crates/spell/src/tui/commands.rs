@@ -69,6 +69,7 @@ pub enum ParseError {
     Unknown(String),
     Ambiguous(String, Vec<&'static str>),
     NoBang(&'static str),
+    NoArgs(&'static str),
 }
 
 impl fmt::Display for ParseError {
@@ -79,6 +80,7 @@ impl fmt::Display for ParseError {
                 write!(f, "ambiguous command: {name} ({})", matches.join(", "))
             }
             ParseError::NoBang(name) => write!(f, ":{name} doesn't take !"),
+            ParseError::NoArgs(name) => write!(f, ":{name} doesn't take arguments"),
         }
     }
 }
@@ -133,9 +135,13 @@ pub fn parse(line: &str) -> Result<Option<Parsed<'_>>, ParseError> {
     if !args.is_empty() && !args.starts_with(char::is_whitespace) {
         return Err(ParseError::Unknown(line.to_string()));
     }
+    let args = args.trim();
+    if info.args.is_empty() && !args.is_empty() {
+        return Err(ParseError::NoArgs(info.name));
+    }
     Ok(Some(Parsed {
         command: info.command,
-        args: args.trim(),
+        args,
     }))
 }
 
@@ -188,6 +194,8 @@ mod tests {
         let set = ok("  set  session_size=30  ");
         assert_eq!(set.args, "session_size=30");
         assert_eq!(ok("help about").args, "about");
+        assert_eq!(parse("source other.lua"), Err(ParseError::NoArgs("source")));
+        assert_eq!(parse("q now"), Err(ParseError::NoArgs("quit")));
     }
 
     #[test]

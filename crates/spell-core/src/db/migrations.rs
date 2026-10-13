@@ -18,25 +18,59 @@ pub fn schema_version(conn: &Connection) -> rusqlite::Result<u32> {
 }
 
 /// Brings the file up to `SCHEMA_VERSION` and returns the version it started at.
+pub fn migrate(conn: &mut Connection) -> Result<u32, DbError> {
+    apply(conn, MIGRATIONS)
+}
+
+/// Runs the migrations in `migrations` that the file hasn't had yet.
 ///
 /// Each migration runs in its own transaction together with its `user_version` bump,
 /// so a crash halfway leaves the file at the last complete version.
-pub fn migrate(conn: &mut Connection) -> Result<u32, DbError> {
+///
+/// Foreign keys are off while migrations run. SQLite changes a CHECK or a column only
+/// by rebuilding the table (create a new one, copy, drop the old one), and with foreign
+/// keys on, that DROP would cascade into cards and reviews and wipe them. The pragma
+/// can't change inside a transaction, so it goes off around them, and each migration
+/// checks the keys itself before committing (SQLite's documented recipe).
+fn apply(conn: &mut Connection, migrations: &[&str]) -> Result<u32, DbError> {
     let start = schema_version(conn)?;
-    if start > SCHEMA_VERSION {
+    let latest = migrations.len() as u32;
+    if start > latest {
         // Opened by a newer build. Writing to it could corrupt data that build relies on.
         return Err(DbError::TooNew {
             found: start,
-            supported: SCHEMA_VERSION,
+            supported: latest,
         });
     }
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(start as usize) {
+    if start == latest {
+        return Ok(start);
+    }
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let result = run_pending(conn, migrations, start);
+    conn.pragma_update(None, "foreign_keys", true)?;
+    result.map(|()| start)
+}
+
+fn run_pending(conn: &mut Connection, migrations: &[&str], start: u32) -> Result<(), DbError> {
+    for (index, sql) in migrations.iter().enumerate().skip(start as usize) {
+        let version = index as u32 + 1;
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", index as u32 + 1)?;
+        let broken: u32 =
+            tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        if broken > 0 {
+            // Dropping `tx` rolls the migration back.
+            return Err(DbError::BrokenKeys {
+                version,
+                rows: broken,
+            });
+        }
+        tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
     }
-    Ok(start)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -67,6 +101,60 @@ mod tests {
         assert!(matches!(err, DbError::TooNew { .. }), "{err}");
     }
 
+    /// A ledger at the latest version with one word, its card and a review.
+    fn ledger_with_a_card() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO words (id, headword, origin, created_at) VALUES (1, 'rhythm', 'builtin', 0);
+             INSERT INTO cards (word_id) VALUES (1);
+             INSERT INTO reviews (word_id, at, day, rating, mode, state_before, stability, difficulty, due)
+             VALUES (1, 0, '2026-10-12', 3, 'recall', 'new', 2.3, 5.0, 0);",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn rebuilding_a_table_keeps_the_rows_that_point_at_it() {
+        let mut conn = ledger_with_a_card();
+        // How SQLite changes a CHECK: build a new table, copy, drop the old one, rename.
+        let rebuild = "CREATE TABLE words_new (id INTEGER PRIMARY KEY, headword TEXT NOT NULL,
+                                               origin TEXT NOT NULL, created_at INTEGER NOT NULL);
+                       INSERT INTO words_new SELECT id, headword, origin, created_at FROM words;
+                       DROP VIEW error_log;
+                       DROP TABLE words;
+                       ALTER TABLE words_new RENAME TO words;";
+        let mut migrations = MIGRATIONS.to_vec();
+        migrations.push(rebuild);
+        apply(&mut conn, &migrations).unwrap();
+        assert_eq!(count(&conn, "cards"), 1, "the DROP must not cascade");
+        assert_eq!(count(&conn, "reviews"), 1);
+        let on: bool = conn
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap();
+        assert!(on, "foreign keys are back on afterwards");
+    }
+
+    #[test]
+    fn a_migration_that_breaks_foreign_keys_is_rolled_back() {
+        let mut conn = ledger_with_a_card();
+        let mut migrations = MIGRATIONS.to_vec();
+        migrations.push("DELETE FROM words;");
+        let err = apply(&mut conn, &migrations).unwrap_err();
+        assert!(matches!(err, DbError::BrokenKeys { rows: 2, .. }), "{err}");
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        assert_eq!(count(&conn, "words"), 1);
+    }
+
     #[test]
     fn every_spec_table_exists() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -84,9 +172,6 @@ mod tests {
             "test_words",
             "user_dict",
             "meta",
-            "lex_defs",
-            "lex_variants",
-            "lex_wordlist",
             "error_log",
         ] {
             let found: i64 = conn

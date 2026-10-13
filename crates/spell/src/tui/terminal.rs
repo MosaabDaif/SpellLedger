@@ -2,6 +2,7 @@
 //! paste and the cursor shape) is restored on normal exit, on error and on panic.
 
 use std::io::{self, Stdout};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::cursor::{SetCursorStyle, Show};
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
@@ -16,6 +17,11 @@ use super::mode::CursorShape;
 
 pub type Tui = Terminal<CrosstermBackend<Stdout>>;
 
+/// True while the terminal is in our hands. `restore` runs from both the panic hook and
+/// `Guard::drop`; a second LeaveAlternateScreen would move the cursor back over the
+/// panic message, so only the first call does anything.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
 /// Restores the terminal when dropped, so an early return can't leave it raw.
 pub struct Guard;
 
@@ -28,6 +34,7 @@ impl Drop for Guard {
 pub fn enter() -> io::Result<(Tui, Guard)> {
     install_panic_hook();
     enable_raw_mode()?;
+    ACTIVE.store(true, Ordering::SeqCst);
     let guard = Guard;
     // With bracketed paste a paste arrives as one event, which the app drops:
     // answers are typed, never pasted. Without it a paste would look like typing.
@@ -37,8 +44,11 @@ pub fn enter() -> io::Result<(Tui, Guard)> {
 }
 
 /// Puts the terminal back as we found it, including the user's own cursor shape.
-/// Safe to call twice (the panic hook and the guard can both run).
+/// Only the first call after `enter` does anything.
 pub fn restore() {
+    if !ACTIVE.swap(false, Ordering::SeqCst) {
+        return;
+    }
     // Nothing useful can be done with an error while exiting.
     let _ = execute!(
         io::stdout(),

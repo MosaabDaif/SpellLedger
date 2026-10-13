@@ -58,11 +58,13 @@ impl Theme {
     }
 
     fn terminal() -> Theme {
+        // The bar is REVERSED; the badge must cancel that or its colours swap round.
         let badge = |bg| {
             Style::new()
                 .fg(Color::Black)
                 .bg(bg)
                 .add_modifier(Modifier::BOLD)
+                .remove_modifier(Modifier::REVERSED)
         };
         Theme {
             text: Style::new(),

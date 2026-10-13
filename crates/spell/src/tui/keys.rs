@@ -1,7 +1,7 @@
-//! NORMAL-mode key bindings, as data. The app looks keys up here and `:help` lists
+//! Key bindings for every mode, as data. The app looks keys up here and `:help` lists
 //! this same table, so the help can't drift from what the keys really do.
 //!
-//! M0 has fixed bindings and multi-key sequences without a timeout (`gg`).
+//! M0 has fixed bindings, and multi-key sequences (`gg`) only in NORMAL, without a timeout.
 //! M1 adds `<leader>`, `timeoutlen`, counts and mappings from `init.lua`.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -73,17 +73,35 @@ pub fn display_sequence(keys: &[Key]) -> String {
 /// Where a binding applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Context {
-    /// The answer box, in NORMAL mode.
+    /// The answer box while typing (INSERT and REPLACE).
+    Typing,
+    /// The answer box in NORMAL mode.
     Answer,
+    /// The `:` command line and the `/` search line.
+    Prompt,
     /// The `:help` overlay.
     Help,
+    /// Checked before every other context.
+    Everywhere,
 }
 
 impl Context {
+    /// Every context, in the order `:help` lists them.
+    pub const ALL: [Context; 5] = [
+        Context::Typing,
+        Context::Answer,
+        Context::Prompt,
+        Context::Help,
+        Context::Everywhere,
+    ];
+
     pub fn title(self) -> &'static str {
         match self {
+            Context::Typing => "Answer box, typing (INSERT)",
             Context::Answer => "Answer box (NORMAL)",
+            Context::Prompt => "Command line (:) and search (/)",
             Context::Help => "Help",
+            Context::Everywhere => "Everywhere",
         }
     }
 }
@@ -99,6 +117,12 @@ pub enum Action {
     Right,
     LineStart,
     LineEnd,
+    Backspace,
+    DeleteWord,
+    DeleteToStart,
+    Submit,
+    Run,
+    Normal,
     CommandLine,
     Help,
     Down,
@@ -111,6 +135,7 @@ pub enum Action {
     SearchNext,
     SearchPrev,
     Close,
+    Quit,
 }
 
 impl Action {
@@ -125,6 +150,12 @@ impl Action {
             Action::Right => "cursor right",
             Action::LineStart => "cursor to the start",
             Action::LineEnd => "cursor to the end",
+            Action::Backspace => "delete the character before the cursor",
+            Action::DeleteWord => "delete the word before the cursor",
+            Action::DeleteToStart => "delete everything before the cursor",
+            Action::Submit => "check the answer",
+            Action::Run => "run the command or search",
+            Action::Normal => "back to NORMAL",
             Action::CommandLine => "command line",
             Action::Help => "this help",
             Action::Down => "scroll down",
@@ -137,6 +168,7 @@ impl Action {
             Action::SearchNext => "next match",
             Action::SearchPrev => "previous match",
             Action::Close => "close",
+            Action::Quit => "quit; every answer is already saved",
         }
     }
 }
@@ -161,28 +193,62 @@ pub struct Keymap {
 impl Default for Keymap {
     fn default() -> Self {
         use Action::*;
-        let (answer, help) = (Context::Answer, Context::Help);
+        use KeyCode::{Backspace as Bs, Down as DownKey, End, Enter, Esc, Home, Up as UpKey};
+        let (typing, answer, prompt, help, everywhere) = (
+            Context::Typing,
+            Context::Answer,
+            Context::Prompt,
+            Context::Help,
+            Context::Everywhere,
+        );
         let one = |c| vec![Key::plain(c)];
+        let code = |c| vec![Key::code(c)];
+        let ctrl = |c| vec![Key::ctrl(c)];
+        // Ctrl-h is Backspace on terminals that send ^H for it, as in vim.
         let table: Vec<(Context, Vec<Key>, Action)> = vec![
+            (typing, code(Enter), Submit),
+            (typing, code(Esc), Normal),
+            (typing, code(Bs), Backspace),
+            (typing, ctrl('h'), Backspace),
+            (typing, ctrl('w'), DeleteWord),
+            (typing, ctrl('u'), DeleteToStart),
+            (typing, code(KeyCode::Left), Left),
+            (typing, code(KeyCode::Right), Right),
+            (typing, code(Home), LineStart),
+            (typing, code(End), LineEnd),
+            // No answer contains ':', so it opens the command line even while typing:
+            // the first-run hint says ":help", and someone new to vim types just that.
+            (typing, one(':'), CommandLine),
+            (answer, code(Enter), Submit),
             (answer, one('i'), Insert),
             (answer, one('a'), Append),
             (answer, one('I'), InsertAtStart),
             (answer, one('A'), AppendAtEnd),
             (answer, one('R'), Replace),
             (answer, one('h'), Left),
-            (answer, vec![Key::code(KeyCode::Left)], Left),
+            (answer, code(KeyCode::Left), Left),
             (answer, one('l'), Right),
-            (answer, vec![Key::code(KeyCode::Right)], Right),
+            (answer, code(KeyCode::Right), Right),
             (answer, one('0'), LineStart),
             (answer, one('$'), LineEnd),
             (answer, one(':'), CommandLine),
             (answer, one('?'), Help),
+            (prompt, code(Enter), Run),
+            (prompt, code(Esc), Normal),
+            (prompt, code(Bs), Backspace),
+            (prompt, ctrl('h'), Backspace),
+            (prompt, ctrl('w'), DeleteWord),
+            (prompt, ctrl('u'), DeleteToStart),
+            (prompt, code(KeyCode::Left), Left),
+            (prompt, code(KeyCode::Right), Right),
+            (prompt, code(Home), LineStart),
+            (prompt, code(End), LineEnd),
             (help, one('j'), Down),
-            (help, vec![Key::code(KeyCode::Down)], Down),
+            (help, code(DownKey), Down),
             (help, one('k'), Up),
-            (help, vec![Key::code(KeyCode::Up)], Up),
-            (help, vec![Key::ctrl('d')], HalfPageDown),
-            (help, vec![Key::ctrl('u')], HalfPageUp),
+            (help, code(UpKey), Up),
+            (help, ctrl('d'), HalfPageDown),
+            (help, ctrl('u'), HalfPageUp),
             (help, vec![Key::plain('g'), Key::plain('g')], Top),
             (help, one('G'), Bottom),
             (help, one('/'), Search),
@@ -190,7 +256,9 @@ impl Default for Keymap {
             (help, one('N'), SearchPrev),
             (help, one(':'), CommandLine),
             (help, one('q'), Close),
-            (help, vec![Key::code(KeyCode::Esc)], Close),
+            (help, code(Esc), Normal),
+            // Everything is saved as it happens, so Ctrl-c can always quit at once.
+            (everywhere, ctrl('c'), Quit),
         ];
         Keymap {
             bindings: table
@@ -287,6 +355,24 @@ mod tests {
         let rows = map.help_rows(Context::Help);
         assert_eq!(rows[0], ("j ↓".to_string(), "scroll down"));
         assert!(rows.contains(&("gg".to_string(), "go to the top")));
-        assert!(rows.contains(&("q Esc".to_string(), "close")));
+        assert!(rows.contains(&("q".to_string(), "close")));
+        assert!(rows.contains(&("Esc".to_string(), "back to NORMAL")));
+    }
+
+    #[test]
+    fn typing_keys_are_in_the_table() {
+        let map = Keymap::default();
+        for (key, action) in [
+            (Key::code(KeyCode::Enter), Action::Submit),
+            (Key::ctrl('h'), Action::Backspace),
+            (Key::ctrl('w'), Action::DeleteWord),
+            (Key::plain(':'), Action::CommandLine),
+        ] {
+            assert!(matches!(map.lookup(Context::Typing, &[key]), Lookup::Found(a) if a == action));
+        }
+        assert!(matches!(
+            map.lookup(Context::Typing, &[Key::plain('x')]),
+            Lookup::NotFound
+        ));
     }
 }

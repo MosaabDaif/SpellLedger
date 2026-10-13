@@ -6,7 +6,7 @@
 //! M0 has no practice yet. The main pane holds a stand-in answer box so the modes,
 //! cursor shapes, statusline and command line can be tried for real.
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ratatui::Frame;
@@ -37,6 +37,8 @@ pub const FIRST_RUN_HINT: &str =
     "Type the word and press Enter · Esc for vim keys · :help for everything";
 /// The same hint for screens narrower than it.
 const FIRST_RUN_HINT_SHORT: &str = "Type the word, Enter · Esc: vim keys · :help";
+/// The `meta` key recording that the first-run hint has been shown.
+const WELCOMED: &str = "welcomed";
 
 /// What the command line shows when I'm not typing in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +51,10 @@ pub enum Message {
 pub struct App {
     ledger: Ledger,
     paths: Paths,
+    /// The live options: init.lua's, then any `:set` changes.
     options: Options,
+    /// What init.lua loaded, kept for `:help config` (problems and mappings).
+    config: Config,
     tz: TimeZone,
     no_color: bool,
     theme: Theme,
@@ -65,18 +70,21 @@ pub struct App {
     /// Keys of an unfinished sequence (`g` of `gg`), shown in the statusline.
     pending: Vec<Key>,
     last_search: Option<String>,
+    /// The answer box's mode before a prompt or help opened, to go back to after.
+    /// Typing `:help` while answering returns to INSERT, not to NORMAL.
+    resume: Mode,
     counts: StatusCounts,
     quit: bool,
 }
 
 impl App {
     pub fn new(ledger: Ledger, paths: Paths, config: Config, tz: TimeZone, no_color: bool) -> App {
-        let first_run = ledger.first_run();
         let mut app = App {
             ledger,
             paths,
             theme: Theme::new(config.options.theme, no_color),
             options: config.options.clone(),
+            config,
             tz,
             no_color,
             keymap: Keymap::default(),
@@ -88,15 +96,32 @@ impl App {
             message: None,
             pending: Vec::new(),
             last_search: None,
+            resume: Mode::Insert,
             counts: StatusCounts::default(),
             quit: false,
         };
         app.refresh_counts();
         // Config problems first, then a ledger error from refresh_counts, then the hint.
-        app.message = config_message(&config)
-            .or(app.message.take())
-            .or(first_run.then(|| Message::Info(FIRST_RUN_HINT.into())));
+        app.message = config_message(&app.config).or(app.message.take());
+        if app.message.is_none() {
+            app.welcome();
+        }
         app
+    }
+
+    /// Shows the first-run hint, once per ledger. Recorded in the ledger itself, so it
+    /// doesn't matter which command happened to create the file.
+    fn welcome(&mut self) {
+        match self.ledger.meta(WELCOMED) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                self.message = Some(Message::Info(FIRST_RUN_HINT.into()));
+                if let Err(e) = self.ledger.set_meta(WELCOMED, "1") {
+                    self.error(format!("could not write the ledger: {e}"));
+                }
+            }
+            Err(e) => self.error(format!("could not read the ledger: {e}")),
+        }
     }
 
     pub fn should_quit(&self) -> bool {
@@ -114,19 +139,33 @@ impl App {
     pub fn handle_event(&mut self, event: Event) {
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => self.handle_key(key),
-            // Pastes are dropped on purpose: answers are typed, never pasted.
+            // Answers are typed, never pasted, so a paste only reaches the command line
+            // (its first line: Enter would run it).
+            Event::Paste(text) if matches!(self.mode, Mode::Command | Mode::Search) => {
+                text.lines()
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .for_each(|c| self.prompt.insert(c));
+            }
             Event::Paste(_) => {}
             // A resize needs nothing: the next draw uses the new size.
             _ => {}
         }
     }
 
-    pub fn handle_key(&mut self, event: KeyEvent) {
+    pub fn handle_key(&mut self, mut event: KeyEvent) {
+        // A terminal sends Alt-x as ESC then x, so a fast Esc followed by `:` (or two
+        // keys that arrive in one read over SSH or through tmux) reaches us as Alt-:.
+        // Nothing is bound to Alt, so split it back into Esc and the key.
+        if event.modifiers.contains(KeyModifiers::ALT) {
+            self.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            event.modifiers.remove(KeyModifiers::ALT);
+        }
         let key = Key::from_event(event);
-        // Everything is saved as it happens, so Ctrl-c can always quit at once.
-        if key == Key::ctrl('c') {
-            self.quit = true;
-            return;
+        if let Lookup::Found(action) = self.keymap.lookup(Context::Everywhere, &[key]) {
+            return self.run(action);
         }
         match self.mode {
             Mode::Command | Mode::Search => self.prompt_key(key),
@@ -135,42 +174,34 @@ impl App {
         }
     }
 
-    /// INSERT and REPLACE in the answer box.
+    /// INSERT and REPLACE in the answer box: bound keys act, letters are typed.
     fn typing_key(&mut self, key: Key) {
-        if key.ctrl {
-            match key.code {
-                KeyCode::Char('w') => self.answer.delete_word_before(),
-                KeyCode::Char('u') => self.answer.delete_to_start(),
-                _ => {}
-            }
-            return;
+        if let Lookup::Found(action) = self.keymap.lookup(Context::Typing, &[key]) {
+            return self.run(action);
         }
         match key.code {
-            KeyCode::Esc => {
-                self.mode = Mode::Normal;
-                // Like vim, leaving INSERT puts the cursor on the last letter typed.
-                self.answer.left();
-                self.answer.clamp_to_last_char();
-            }
-            KeyCode::Enter => self.submit(),
-            KeyCode::Backspace if self.mode == Mode::Replace => self.answer.left(),
-            KeyCode::Backspace => self.answer.backspace(),
-            KeyCode::Left => self.answer.left(),
-            KeyCode::Right => self.answer.right(),
-            KeyCode::Home => self.answer.home(),
-            KeyCode::End => self.answer.end(),
+            // Answers are words: digits and other punctuation are dropped.
+            KeyCode::Char(c) if key.ctrl || !is_answer_char(c) => {}
             KeyCode::Char(c) if self.mode == Mode::Replace => self.answer.overwrite(c),
             KeyCode::Char(c) => self.answer.insert(c),
             _ => {}
         }
     }
 
-    fn normal_key(&mut self, key: Key) {
-        // Enter submits from NORMAL as well as INSERT.
-        if self.help.is_none() && self.pending.is_empty() && key == Key::code(KeyCode::Enter) {
-            self.submit();
-            return;
+    /// The `:` and `/` lines: bound keys act, anything else is typed.
+    fn prompt_key(&mut self, key: Key) {
+        if let Lookup::Found(action) = self.keymap.lookup(Context::Prompt, &[key]) {
+            return self.run(action);
         }
+        if let KeyCode::Char(c) = key.code
+            && !key.ctrl
+        {
+            self.prompt.insert(c);
+        }
+    }
+
+    /// NORMAL: keys collect until they make a binding (`gg`) or can't.
+    fn normal_key(&mut self, key: Key) {
         let context = if self.help.is_some() {
             Context::Help
         } else {
@@ -183,12 +214,16 @@ impl App {
                 self.run(action);
             }
             Lookup::Pending => {}
-            // An unknown sequence is dropped, as in vim (Esc lands here too).
+            // An unknown sequence is dropped, as in vim.
             Lookup::NotFound => self.pending.clear(),
         }
     }
 
+    /// Does what a key is bound to. Editing actions work on the prompt while one is
+    /// open, otherwise on the answer box.
     fn run(&mut self, action: Action) {
+        let in_prompt = matches!(self.mode, Mode::Command | Mode::Search);
+        let typing = matches!(self.mode, Mode::Insert | Mode::Replace);
         match action {
             Action::Insert => self.mode = Mode::Insert,
             Action::Append => {
@@ -204,20 +239,69 @@ impl App {
                 self.mode = Mode::Insert;
             }
             Action::Replace => self.mode = Mode::Replace,
+            Action::Left if in_prompt => self.prompt.left(),
             Action::Left => self.answer.left(),
+            Action::Right if in_prompt => self.prompt.right(),
             Action::Right => {
                 self.answer.right();
-                self.answer.clamp_to_last_char();
+                if !typing {
+                    self.answer.clamp_to_last_char();
+                }
             }
+            Action::LineStart if in_prompt => self.prompt.home(),
             Action::LineStart => self.answer.home(),
+            Action::LineEnd if in_prompt => self.prompt.end(),
             Action::LineEnd => {
                 self.answer.end();
+                if !typing {
+                    self.answer.clamp_to_last_char();
+                }
+            }
+            // Backspace on an empty prompt leaves it, as in vim.
+            Action::Backspace if in_prompt && self.prompt.is_empty() => {
+                self.close_prompt(self.resume_mode())
+            }
+            Action::Backspace if in_prompt => self.prompt.backspace(),
+            // In REPLACE, Backspace steps back over what was typed.
+            Action::Backspace if self.mode == Mode::Replace => self.answer.left(),
+            Action::Backspace => self.answer.backspace(),
+            Action::DeleteWord if in_prompt => self.prompt.delete_word_before(),
+            Action::DeleteWord => self.answer.delete_word_before(),
+            Action::DeleteToStart if in_prompt => self.prompt.delete_to_start(),
+            Action::DeleteToStart => self.answer.delete_to_start(),
+            Action::Submit => self.submit(),
+            Action::Run => {
+                let text = self.prompt.text();
+                let mode = self.mode;
+                self.close_prompt(self.resume_mode());
+                if mode == Mode::Command {
+                    self.execute(&text);
+                } else {
+                    self.search(text);
+                }
+            }
+            // Esc (and Ctrl-[) always end in NORMAL, wherever they're pressed.
+            Action::Normal if in_prompt => self.close_prompt(Mode::Normal),
+            Action::Normal if typing => {
+                self.mode = Mode::Normal;
+                // Like vim, leaving INSERT puts the cursor on the last letter typed.
+                self.answer.left();
                 self.answer.clamp_to_last_char();
+            }
+            Action::Normal => {
+                self.help = None;
+                self.mode = Mode::Normal;
             }
             Action::CommandLine => self.open_prompt(Mode::Command),
             Action::Search => self.open_prompt(Mode::Search),
-            Action::Help => self.open_help(None),
-            Action::Close => self.help = None,
+            Action::Help => {
+                self.resume = self.mode;
+                self.open_help(None);
+            }
+            Action::Close => {
+                self.help = None;
+                self.mode = self.resume;
+            }
             Action::Down => self.scroll_help(|h| h.scroll_by(1)),
             Action::Up => self.scroll_help(|h| h.scroll_by(-1)),
             Action::HalfPageDown => self.scroll_help(|h| h.scroll_by(h.half_page())),
@@ -226,6 +310,7 @@ impl App {
             Action::Bottom => self.scroll_help(HelpView::scroll_to_bottom),
             Action::SearchNext => self.search_again(true),
             Action::SearchPrev => self.search_again(false),
+            Action::Quit => self.quit = true,
         }
     }
 
@@ -247,48 +332,28 @@ impl App {
     // The command line.
 
     fn open_prompt(&mut self, mode: Mode) {
+        if self.help.is_none() {
+            self.resume = self.mode;
+        }
         self.prompt.clear();
         self.mode = mode;
         // As in vim, starting a command clears the old message.
         self.message = None;
     }
 
-    fn close_prompt(&mut self) {
-        self.prompt.clear();
-        self.mode = Mode::Normal;
+    /// Where Enter (or Backspace on an empty line) goes back to: NORMAL on the help
+    /// page, otherwise the answer box's mode before the prompt opened.
+    fn resume_mode(&self) -> Mode {
+        if self.help.is_some() {
+            Mode::Normal
+        } else {
+            self.resume
+        }
     }
 
-    fn prompt_key(&mut self, key: Key) {
-        if key.ctrl {
-            match key.code {
-                KeyCode::Char('w') => self.prompt.delete_word_before(),
-                KeyCode::Char('u') => self.prompt.delete_to_start(),
-                _ => {}
-            }
-            return;
-        }
-        match key.code {
-            KeyCode::Esc => self.close_prompt(),
-            KeyCode::Enter => {
-                let text = self.prompt.text();
-                let mode = self.mode;
-                self.close_prompt();
-                if mode == Mode::Command {
-                    self.execute(&text);
-                } else {
-                    self.search(text);
-                }
-            }
-            // Backspace on an empty prompt leaves it, as in vim.
-            KeyCode::Backspace if self.prompt.is_empty() => self.close_prompt(),
-            KeyCode::Backspace => self.prompt.backspace(),
-            KeyCode::Left => self.prompt.left(),
-            KeyCode::Right => self.prompt.right(),
-            KeyCode::Home => self.prompt.home(),
-            KeyCode::End => self.prompt.end(),
-            KeyCode::Char(c) => self.prompt.insert(c),
-            _ => {}
-        }
+    fn close_prompt(&mut self, to: Mode) {
+        self.prompt.clear();
+        self.mode = to;
     }
 
     fn execute(&mut self, line: &str) {
@@ -320,7 +385,7 @@ impl App {
     }
 
     fn help_doc(&self) -> HelpDoc {
-        HelpDoc::build(&self.keymap, &self.options, &self.paths)
+        HelpDoc::build(&self.keymap, &self.options, &self.config, &self.paths)
     }
 
     /// `:set a=1 b=2` sets options; `:set a?` (or `:set a`) shows one.
@@ -329,33 +394,40 @@ impl App {
             return self.error("usage: :set {option}={value} or :set {option}?".into());
         }
         let mut shown = Vec::new();
+        let mut problem = None;
         for item in args.split_whitespace() {
             let name = match item.split_once('=') {
-                Some((name, value)) => {
-                    if let Err(e) = self.options.set_from_str(name, value) {
-                        // Keep what earlier items in this command already set.
-                        self.apply_options();
-                        return self.error(e.to_string());
+                Some((name, value)) => match self.options.set_from_str(name, value) {
+                    Ok(()) => name,
+                    Err(e) => {
+                        problem = Some(e.to_string());
+                        break;
                     }
-                    name
-                }
+                },
                 None => item.trim_end_matches('?'),
             };
             match self.options.get(name) {
                 Some(value) => shown.push(format!("{name}={value}")),
-                None => return self.error(format!("unknown option: {name}")),
+                None => {
+                    problem = Some(format!("unknown option: {name}"));
+                    break;
+                }
             }
         }
+        // Items before a problem stay set, so they take effect either way.
         self.apply_options();
-        self.message = Some(Message::Info(shown.join(" ")));
+        match problem {
+            Some(problem) => self.error(problem),
+            None => self.message = Some(Message::Info(shown.join(" "))),
+        }
     }
 
     /// `:source`: reload init.lua from scratch (defaults, then the file).
     fn source(&mut self) {
-        let config = config::load(&self.paths.config_file);
-        self.options = config.options.clone();
+        self.config = config::load(&self.paths.config_file);
+        self.options = self.config.options.clone();
         self.apply_options();
-        self.message = config_message(&config).or_else(|| {
+        self.message = config_message(&self.config).or_else(|| {
             Some(Message::Info(if self.paths.config_file.exists() {
                 format!("sourced {}", self.paths.config_file.display())
             } else {
@@ -488,11 +560,15 @@ impl App {
         let (line, cursor) = match self.mode {
             Mode::Command | Mode::Search => {
                 let lead = if self.mode == Mode::Command { ':' } else { '/' };
-                let before = Line::from(self.prompt.before_cursor()).width() as u16;
-                (
-                    Line::from(format!("{lead}{}", self.prompt.text())),
-                    Some(row.x + 1 + before),
-                )
+                let line: Vec<char> = std::iter::once(lead)
+                    .chain(self.prompt.text().chars())
+                    .collect();
+                // The cursor's column counting the lead; one more cell for the cursor
+                // itself. Wider than the row: scroll the start off to the left.
+                let cursor = 1 + self.prompt.before_cursor().chars().count();
+                let skip = (cursor + 1).saturating_sub(row.width as usize);
+                let shown: String = line[skip.min(line.len())..].iter().collect();
+                (Line::from(shown), Some(row.x + (cursor - skip) as u16))
             }
             _ => {
                 let width = row.width as usize;
@@ -550,6 +626,12 @@ fn column(main: Rect) -> Rect {
     }
 }
 
+/// Characters an answer can contain: letters, spaces ("a lot"), apostrophes ("it's")
+/// and hyphens.
+fn is_answer_char(c: char) -> bool {
+    c.is_alphabetic() || matches!(c, ' ' | '\'' | '’' | '-')
+}
+
 /// Cuts `text` to `width` columns, ending in `…` when something was cut, so a
 /// clipped message never looks complete.
 fn fit(text: &str, width: usize) -> String {
@@ -561,17 +643,19 @@ fn fit(text: &str, width: usize) -> String {
     cut
 }
 
-/// Problems from init.lua, joined for the command line. Mappings are read but
-/// not used until M1, which says so rather than ignoring them silently.
+/// What init.lua has to say: the first problem (the rest are in `:help config`),
+/// or else what it printed.
 fn config_message(config: &Config) -> Option<Message> {
-    if !config.messages.is_empty() {
-        return Some(Message::Error(config.messages.join(" · ")));
+    if let Some(first) = config.problems.first() {
+        let more = config.problems.len() - 1;
+        return Some(Message::Error(if more == 0 {
+            first.clone()
+        } else {
+            format!("{first} (+{more} more: :help config)")
+        }));
     }
-    if !config.mappings.is_empty() {
-        return Some(Message::Info(format!(
-            "{} key mapping(s) in init.lua take effect from M1",
-            config.mappings.len()
-        )));
+    if !config.printed.is_empty() {
+        return Some(Message::Info(config.printed.join(" · ")));
     }
     None
 }
@@ -579,7 +663,6 @@ fn config_message(config: &Config) -> Option<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::KeyModifiers;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::path::PathBuf;
@@ -665,6 +748,174 @@ mod tests {
         assert_eq!(app.answer.text(), "outline");
         ctrl(&mut app, 'u');
         assert_eq!(app.answer.text(), "");
+    }
+
+    #[test]
+    fn colon_while_typing_opens_the_command_line_and_comes_back() {
+        let mut app = app();
+        type_text(&mut app, "out");
+        type_text(&mut app, ":help");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.help.is_some(), ":help typed straight into the box");
+        assert_eq!(
+            app.answer.text(),
+            "out",
+            "nothing was typed into the answer"
+        );
+        type_text(&mut app, "q");
+        assert_eq!(app.mode, Mode::Insert, "back to typing where I was");
+        type_text(&mut app, "line");
+        assert_eq!(app.answer.text(), "outline");
+    }
+
+    #[test]
+    fn only_word_characters_reach_the_answer() {
+        let mut app = app();
+        type_text(&mut app, "it's 2 a-lot!");
+        assert_eq!(app.answer.text(), "it's  a-lot");
+    }
+
+    #[test]
+    fn esc_always_ends_in_normal() {
+        // From a prompt opened while typing.
+        let mut first = app();
+        type_text(&mut first, ":se");
+        press(&mut first, KeyCode::Esc);
+        assert_eq!(first.mode, Mode::Normal);
+        // From help opened while typing: q goes back to typing, Esc to NORMAL.
+        let mut app = app();
+        type_text(&mut app, ":help");
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "q");
+        assert_eq!(app.mode, Mode::Insert);
+        type_text(&mut app, ":help");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.help.is_none());
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn ctrl_h_is_backspace() {
+        let mut app = app();
+        type_text(&mut app, "outl");
+        ctrl(&mut app, 'h');
+        assert_eq!(app.answer.text(), "out");
+        type_text(&mut app, ":");
+        ctrl(&mut app, 'h');
+        assert_eq!(
+            app.mode,
+            Mode::Insert,
+            "Ctrl-h on an empty prompt leaves it"
+        );
+    }
+
+    #[test]
+    fn pastes_reach_the_command_line_only() {
+        let mut app = app();
+        type_text(&mut app, ":");
+        app.handle_event(Event::Paste("set session_size=30\nquit".into()));
+        assert_eq!(app.prompt.text(), "set session_size=30");
+    }
+
+    #[test]
+    fn the_hint_is_shown_once_per_ledger() {
+        let app = app();
+        assert_eq!(app.ledger.meta(WELCOMED).unwrap().as_deref(), Some("1"));
+        let ledger = Ledger::open_in_memory().unwrap();
+        ledger.set_meta(WELCOMED, "1").unwrap();
+        let again = App::new(ledger, paths(), Config::default(), TimeZone::UTC, false);
+        assert_eq!(again.message, None);
+    }
+
+    #[test]
+    fn set_applies_what_came_before_a_bad_item() {
+        let mut app = app();
+        command(&mut app, "set theme=catppuccin bogus?");
+        assert_eq!(
+            app.message,
+            Some(Message::Error("unknown option: bogus".into()))
+        );
+        assert_eq!(
+            app.theme,
+            Theme::new(spell_core::options::Theme::Catppuccin, false)
+        );
+    }
+
+    #[test]
+    fn several_config_problems_show_the_first_and_a_count() {
+        let config = config::load_str(
+            "local s = require('spell')\ns.opt.retention = 5\ns.opt.sesion_size = 5\nprint('hi')",
+            "init.lua",
+        );
+        let app = app_with(config);
+        let Some(Message::Error(text)) = &app.message else {
+            panic!("{:?}", app.message)
+        };
+        assert!(text.ends_with("(+1 more: :help config)"), "{text}");
+        let printed = app_with(config::load_str("print('loaded', 1)", "init.lua"));
+        assert_eq!(printed.message, Some(Message::Info("loaded 1".into())));
+    }
+
+    #[test]
+    fn help_topics_land_on_their_heading_at_the_minimum_size() {
+        for topic in ["about", "options", "keys", ":set"] {
+            let mut app = app();
+            command(&mut app, &format!("help {topic}"));
+            let shown = screen(&mut app, MIN_WIDTH, MIN_HEIGHT);
+            let wanted = match topic {
+                "about" => "About",
+                "options" => "Options",
+                "keys" => "Keys",
+                _ => ":set",
+            };
+            assert!(shown.contains(wanted), ":help {topic}\n{shown}");
+        }
+    }
+
+    #[test]
+    fn n_searches_on_from_what_is_on_screen() {
+        let mut app = app();
+        command(&mut app, "help");
+        screen(&mut app, 80, 24);
+        type_text(&mut app, "/quit");
+        press(&mut app, KeyCode::Enter);
+        screen(&mut app, 80, 24);
+        type_text(&mut app, "G");
+        screen(&mut app, 80, 24);
+        let bottom = app.status().position.unwrap().0;
+        type_text(&mut app, "n");
+        screen(&mut app, 80, 24);
+        let after = app.status().position.unwrap().0;
+        let wrapped =
+            app.message == Some(Message::Info("search hit BOTTOM, continuing at TOP".into()));
+        assert!(
+            after >= bottom || wrapped,
+            "n jumped back silently: {:?}",
+            app.message
+        );
+    }
+
+    #[test]
+    fn long_command_lines_scroll_to_keep_the_cursor_visible() {
+        let mut app = app();
+        type_text(
+            &mut app,
+            ":set session_size=30 theme=catppuccin new_per_day=12 retention=0.85",
+        );
+        let shown = screen(&mut app, MIN_WIDTH, MIN_HEIGHT);
+        let last = shown.lines().last().unwrap();
+        assert!(last.contains("retention=0.85"), "{last}");
+    }
+
+    #[test]
+    fn alt_key_is_esc_then_the_key() {
+        let mut app = app();
+        type_text(&mut app, "outl");
+        // What a fast `Esc :` looks like once the terminal has joined the two.
+        app.handle_key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::ALT));
+        assert_eq!(app.mode, Mode::Command);
+        assert_eq!(app.answer.text(), "outl", "the colon wasn't typed");
     }
 
     #[test]
