@@ -1,0 +1,140 @@
+pack: ise-yse
+title: -ise and -yse
+rule: British English writes -ise (organise, realise) and always -yse (analyse, paralyse). Some words are -ise everywhere (advertise, exercise, surprise, compromise), and a few keep z everywhere (size, prize, capsize).
+
+word: organise
+syllables: or·gan·ise
+pos: verb
+definition: to plan or arrange something
+example: Who is going to organise the leaving party?
+tip: British -ise: organise, organisation.
+us: organize
+tags: ise-yse
+
+word: realise
+syllables: re·al·ise
+pos: verb
+definition: to understand or notice something
+example: I didn't realise how late it was.
+tip: Real + -ise: realise.
+us: realize
+tags: ise-yse
+
+word: analyse
+syllables: an·a·lyse
+pos: verb
+definition: to study something carefully to understand it
+example: The scientists will analyse the samples next week.
+tip: British -yse, like paralyse: analyse.
+us: analyze
+tags: ise-yse
+
+word: size
+syllables: size
+pos: noun
+definition: how big or small something is
+example: These shoes are the wrong size for me.
+tip: Size keeps its z everywhere.
+tags: ise-yse
+
+word: prize
+syllables: prize
+pos: noun
+definition: something you win in a competition
+example: She won first prize in the poetry competition.
+tip: Prize keeps its z everywhere; a price is what you pay.
+tags: ise-yse
+
+word: capsize
+syllables: cap·size
+pos: verb
+definition: to turn over in the water, used about a boat
+example: The small boat began to capsize in the strong wind.
+tip: Capsize keeps its z, like size.
+tags: ise-yse
+
+word: recognise
+syllables: rec·og·nise
+pos: verb
+definition: to know someone or something because you have seen it before
+example: I didn't recognise her with short hair.
+tip: Re-cog-nise: British -ise.
+us: recognize
+tags: ise-yse
+
+word: apologise
+syllables: a·pol·o·gise
+pos: verb
+definition: to say that you are sorry
+example: He called to apologise for missing the meeting.
+tip: Apology + -ise: apologise.
+us: apologize
+tags: ise-yse
+
+word: criticise
+syllables: crit·i·cise
+pos: verb
+definition: to say what you think is wrong with someone or something
+example: It is easy to criticise a plan without offering a better one.
+tip: Critic + -ise: criticise.
+us: criticize
+tags: ise-yse
+
+word: emphasise
+syllables: em·pha·sise
+pos: verb
+definition: to show that something is especially important
+example: The doctor wanted to emphasise the need for rest.
+tip: Emphasis + -ise: emphasise.
+us: emphasize
+tags: ise-yse
+
+word: summarise
+syllables: sum·ma·rise
+pos: verb
+definition: to give the main points of something in a few words
+example: Can you summarise the report in two sentences?
+tip: Summary + -ise: summarise (double m from sum).
+us: summarize
+tags: ise-yse, double
+
+word: paralyse
+syllables: par·a·lyse
+pos: verb
+definition: to make someone unable to move or act
+example: The strike could paralyse the city's transport.
+tip: British -yse, like analyse: paralyse.
+us: paralyze
+tags: ise-yse
+
+word: advertise
+syllables: ad·ver·tise
+pos: verb
+definition: to tell people about a product or job so that they buy or apply
+example: The company plans to advertise the job online.
+tip: Advertise is -ise everywhere, even in American English.
+tags: ise-yse
+
+word: exercise
+syllables: ex·er·cise
+pos: noun
+definition: physical activity done to stay healthy, or a piece of practice work
+example: A little exercise every day keeps you fit.
+tip: Exercise is -ise everywhere.
+tags: ise-yse
+
+word: surprise
+syllables: sur·prise
+pos: noun
+definition: something that you did not expect
+example: The party was a complete surprise to her.
+tip: Sur- (with an r) + -prise: surprise, -ise everywhere.
+tags: ise-yse
+
+word: compromise
+syllables: com·pro·mise
+pos: noun
+definition: an agreement in which each side gives up something
+example: After a long discussion, they reached a compromise.
+tip: Compromise is -ise everywhere.
+tags: ise-yse

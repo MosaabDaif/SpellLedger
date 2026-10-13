@@ -118,10 +118,10 @@ pub const COMMANDS: &[CommandInfo] = &[
     cmd(
         "practice",
         2,
-        "[pack|label]",
-        "practise: the daily queue, or one pack or error label",
+        "[pack]",
+        "practise: the daily queue, or one pack (Tab lists them)",
         Command::Practice,
-        Some("M2"),
+        None,
         Complete::Packs,
     ),
     cmd(

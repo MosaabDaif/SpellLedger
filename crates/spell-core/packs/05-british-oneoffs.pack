@@ -1,0 +1,155 @@
+pack: british-oneoffs
+title: British one-offs
+rule: Some words simply have their own British spelling: programme, cheque, tyre, grey, kerb, manoeuvre, aluminium, plough, mould, pyjamas, storey, sceptical, cosy, catalogue, ageing, judgement. Learnt and learned are both British.
+
+word: programme
+syllables: pro·gramme
+pos: noun
+definition: a show on television or radio, or a plan of events
+example: My favourite programme starts at nine o'clock.
+tip: British programme, but a computer program.
+us: program
+tags: british-oneoffs, double
+
+word: cheque
+syllables: cheque
+pos: noun
+definition: a printed form you sign to pay money from your bank account
+example: She paid the builder by cheque.
+tip: A cheque pays; to check is to make sure.
+us: check
+tags: british-oneoffs
+
+word: tyre
+syllables: tyre
+pos: noun
+definition: the rubber ring around a wheel of a car or bicycle
+example: I had a flat tyre on the way to work.
+tip: A tyre is on a wheel; to tire is to get tired.
+us: tire
+tags: british-oneoffs
+
+word: grey
+syllables: grey
+pos: adjective
+definition: the colour between black and white
+example: The sky was grey all afternoon.
+tip: British grey with an e (as in England).
+us: gray
+tags: british-oneoffs
+
+word: kerb
+syllables: kerb
+pos: noun
+definition: the edge of the pavement next to the road
+example: The car stopped close to the kerb.
+tip: A kerb is by the road; to curb is to control.
+us: curb
+tags: british-oneoffs
+
+word: manoeuvre
+syllables: ma·noeu·vre
+pos: noun
+definition: a skilful or careful movement, for example of a car
+example: Parking in that tiny space was a difficult manoeuvre.
+tip: Man + oeu + vre: manoeuvre.
+us: maneuver
+tags: british-oneoffs, our-re
+
+word: aluminium
+syllables: al·u·min·i·um
+pos: noun
+definition: a light silver-coloured metal
+example: The window frames are made of aluminium.
+tip: British -inium: al-u-min-i-um, five syllables.
+us: aluminum
+tags: british-oneoffs
+
+word: learnt
+syllables: learnt
+pos: verb
+definition: got knowledge or a skill by studying or practising
+example: She learnt to swim when she was five.
+tip: Learnt and learned are both British.
+tags: british-oneoffs
+
+word: judgement
+syllables: judge·ment
+pos: noun
+definition: an opinion formed after thinking carefully, or a court's decision
+example: Use your own judgement when you choose a course.
+tip: Judge + -ment: judgement keeps the e in British writing.
+us: judgment
+tags: british-oneoffs
+
+word: plough
+syllables: plough
+pos: noun
+definition: a farm tool used to turn over the soil
+example: The farmer used an old plough in the field.
+tip: British -ough: plough, rhymes with now.
+us: plow
+tags: british-oneoffs, silent
+
+word: mould
+syllables: mould
+pos: noun
+definition: a soft green or black growth on old food or damp walls
+example: There was mould on the bread, so I threw it away.
+tip: British -ould: mould, like shoulder.
+us: mold
+tags: british-oneoffs
+
+word: pyjamas
+syllables: py·ja·mas
+pos: noun
+definition: loose clothes that you wear in bed
+example: The children were already in their pyjamas.
+tip: British py-: pyjamas.
+us: pajamas
+tags: british-oneoffs
+
+word: storey
+syllables: sto·rey
+pos: noun
+definition: one level of a building
+example: They live in a three-storey house.
+tip: A storey of a building; a story you read.
+us: story
+tags: british-oneoffs
+
+word: sceptical
+syllables: scep·ti·cal
+pos: adjective
+definition: doubting that something is true or will happen
+example: I am sceptical about his promise to change.
+tip: British sc-: sceptical, sceptic.
+us: skeptical
+tags: british-oneoffs
+
+word: cosy
+syllables: co·sy
+pos: adjective
+definition: warm, comfortable and pleasant
+example: The cottage was small but very cosy.
+tip: British s: cosy.
+us: cozy
+tags: british-oneoffs
+
+word: catalogue
+syllables: cat·a·logue
+pos: noun
+definition: a list of things you can buy or see, often in a book
+example: We ordered the sofa from a catalogue.
+tip: British -logue: catalogue, dialogue.
+us: catalog
+tags: british-oneoffs
+
+word: ageing
+syllables: age·ing
+pos: noun
+definition: the process of growing older
+example: Regular exercise can slow the effects of ageing.
+tip: Age + -ing keeps the e in British writing: ageing.
+us: aging
+tags: british-oneoffs

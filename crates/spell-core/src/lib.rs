@@ -1,10 +1,28 @@
 //! spell-core: everything Spell Ledger knows that isn't about the terminal.
 //!
-//! M0 holds the storage layer, options and what "today" means. Scheduling,
-//! alignment, the classifier and text checking arrive in later milestones (see SPEC.md).
+//! - Storage: [`db`] (the ledger and its migrations), [`day`] (what "today" means),
+//!   [`options`], [`paths`].
+//! - What a miss was: [`align`] (the alignment), [`proof`] (the proof marks),
+//!   [`labels`] (the classifier), with [`homophones`] and [`variants`]; [`grade`] says
+//!   right or wrong.
+//! - Practice: [`packs`] and [`seed`] (the built-in words), [`scheduler`] (FSRS),
+//!   [`practice`] (the queue, the session and saving answers), [`cloze`], [`status`].
+//!
+//! Text checking arrives in later milestones (see SPEC.md).
 
+pub mod align;
+pub mod cloze;
 pub mod day;
 pub mod db;
+pub mod grade;
+pub mod homophones;
+pub mod labels;
 pub mod options;
+pub mod packs;
 pub mod paths;
+pub mod practice;
+pub mod proof;
+pub mod scheduler;
+pub mod seed;
 pub mod status;
+pub mod variants;

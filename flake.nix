@@ -29,12 +29,12 @@
           craneLib = crane.mkLib pkgs;
 
           # Cargo sources plus the other files the build and tests read:
-          # SQL migrations (include_str!) and insta snapshots.
+          # SQL migrations and the built-in packs (include_str!), and insta snapshots.
           src = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
               (craneLib.fileset.commonCargoSources ./.)
-              (lib.fileset.fileFilter (file: file.hasExt "sql" || file.hasExt "snap") ./crates)
+              (lib.fileset.fileFilter (file: file.hasExt "sql" || file.hasExt "snap" || file.hasExt "pack") ./crates)
             ];
           };
 

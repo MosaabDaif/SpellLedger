@@ -7,7 +7,11 @@ use rusqlite::Connection;
 
 use super::DbError;
 
-const MIGRATIONS: &[&str] = &[include_str!("migrations/001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/001_initial.sql"),
+    include_str!("migrations/002_hints.sql"),
+    include_str!("migrations/003_last_wrong.sql"),
+];
 
 /// The schema version this build of the app writes.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;

@@ -1,0 +1,293 @@
+pack: work-study
+title: Work, study and formal writing
+rule: The long words of reports, essays and emails. Break each into syllables and spell it piece by piece: ap-prox-i-mate-ly, ques-tion-naire, re-spon-si-bil-i-ty.
+
+word: achievement
+syllables: a·chieve·ment
+pos: noun
+definition: something good that you have done with effort
+example: Finishing the marathon was a real achievement.
+tip: Achieve + -ment: keep the e, and i before e.
+tags: ie-ei
+
+word: analysis
+syllables: a·nal·y·sis
+pos: noun
+definition: a careful study of something to understand it
+example: The report includes a detailed analysis of the costs.
+tip: An-al-y-sis: y in the middle, like analyse.
+tags: unstressed
+
+word: approximately
+syllables: ap·prox·i·mate·ly
+pos: adverb
+definition: about, not exactly
+example: The journey takes approximately two hours.
+tip: Ap + proximate + ly: double p.
+tags: double
+
+word: argument
+
+word: available
+
+word: business
+
+word: category
+
+word: competitive
+syllables: com·pet·i·tive
+pos: adjective
+definition: trying hard to be more successful than others
+example: The job market is very competitive this year.
+tip: Compete → competitive: -et-i-tive.
+tags: unstressed
+
+word: consequence
+syllables: con·se·quence
+pos: noun
+definition: a result of something
+example: Losing the match was a consequence of poor training.
+tip: Con + sequence: con-se-quence.
+tags: unstressed
+
+word: development
+syllables: de·vel·op·ment
+pos: noun
+definition: growth or change into something more advanced
+example: The development of the new park took two years.
+tip: Develop has no e at the end: develop-ment.
+tags: unstressed
+
+word: efficient
+syllables: ef·fi·cient
+pos: adjective
+definition: working well without wasting time or energy
+example: The new heating system is much more efficient.
+tip: Double f, then -cient: ef-fi-cient.
+tags: double, ie-ei
+
+word: equipment
+syllables: e·quip·ment
+pos: noun
+definition: the tools and machines needed for an activity
+example: Bring your own camping equipment.
+tip: Equip + -ment: one p.
+tags: suffix
+
+word: explanation
+syllables: ex·pla·na·tion
+pos: noun
+definition: a reason or description that makes something clear
+example: She gave a clear explanation of the rules.
+tip: Explain loses its i: ex-pla-na-tion.
+tags: unstressed
+
+word: guarantee
+syllables: guar·an·tee
+pos: noun
+definition: a promise that something will happen or work
+example: The washing machine comes with a two-year guarantee.
+tip: Gu + arantee: silent u, and ee at the end.
+tags: silent
+
+word: independent
+
+word: maintenance
+syllables: main·te·nance
+pos: noun
+definition: the work of keeping something in good condition
+example: The lift is closed for maintenance.
+tip: Maintain changes to maint-e-nance: no ai in the middle.
+tags: unstressed
+
+word: opportunity
+syllables: op·por·tu·ni·ty
+pos: noun
+definition: a chance to do something
+example: This job is a great opportunity for her.
+tip: Op + port + unity: double p.
+tags: double
+
+word: permanent
+syllables: per·ma·nent
+pos: adjective
+definition: lasting for a very long time or for ever
+example: She is looking for a permanent job.
+tip: Per-ma-nent: -ent at the end.
+tags: unstressed
+
+word: privilege
+syllables: priv·i·lege
+pos: noun
+definition: a special advantage that only some people have
+example: It was a privilege to work with such a team.
+tip: Priv-i-lege: no d, and two i's before the e.
+tags: unstressed
+
+word: professional
+syllables: pro·fes·sion·al
+pos: adjective
+definition: connected with a job that needs special training
+example: You should get professional advice before you buy.
+tip: Profess + -ional: one f, two s's.
+tags: double
+
+word: questionnaire
+syllables: ques·tion·naire
+pos: noun
+definition: a list of questions to collect information
+example: Please fill in the questionnaire before you leave.
+tip: Question + naire: double n.
+tags: double
+
+word: schedule
+syllables: sched·ule
+pos: noun
+definition: a plan of when things will happen
+example: The train is running behind schedule.
+tip: Sch + edule: like school.
+tags: silent
+
+word: temperature
+syllables: tem·per·a·ture
+pos: noun
+definition: how hot or cold something is
+example: The temperature dropped below zero last night.
+tip: Say every syllable: tem-per-a-ture.
+tags: silent
+
+word: thorough
+syllables: thor·ough
+pos: adjective
+definition: careful and complete
+example: The police made a thorough search of the house.
+tip: Thor + ough: thorough, not through.
+tags: silent
+
+word: responsibility
+syllables: re·spon·si·bil·i·ty
+pos: noun
+definition: a duty to deal with something
+example: Looking after the dog is your responsibility.
+tip: Responsible → responsibility: -ibility.
+tags: unstressed
+
+word: advertisement
+syllables: ad·ver·tise·ment
+pos: noun
+definition: a notice or short film that tries to sell something
+example: I saw an advertisement for the job in the paper.
+tip: Advertise + -ment: keep the e.
+tags: suffix
+
+word: conference
+syllables: con·fer·ence
+pos: noun
+definition: a large formal meeting where people discuss a subject
+example: She spoke at a conference in Manchester.
+tip: Confer + -ence: one r, con-fer-ence.
+tags: unstressed
+
+word: convenient
+syllables: con·ven·ient
+pos: adjective
+definition: easy or suitable for your plans
+example: Is Monday a convenient time to meet?
+tip: Con-ven-ient: -ient at the end.
+tags: unstressed, ie-ei
+
+word: department
+syllables: de·part·ment
+pos: noun
+definition: one part of a large organisation or shop
+example: He works in the sales department.
+tip: Depart + -ment: de-part-ment.
+tags: suffix
+
+word: laboratory
+syllables: lab·o·ra·to·ry
+pos: noun
+definition: a room where scientists do experiments
+example: The samples were sent to a laboratory for testing.
+tip: Labour loses its u here: lab-o-ra-to-ry, every syllable.
+tags: unstressed
+
+word: consequently
+syllables: con·se·quent·ly
+pos: adverb
+definition: as a result
+example: The road was closed; consequently, we arrived late.
+tip: Consequent + ly: con-se-quent-ly.
+tags: unstressed
+
+word: furthermore
+syllables: fur·ther·more
+pos: adverb
+definition: in addition, used to add a point
+example: The flat is cheap; furthermore, it is near the station.
+tip: Further + more: one word.
+tags: suffix
+
+word: therefore
+syllables: there·fore
+pos: adverb
+definition: for that reason
+example: He was ill and therefore missed the exam.
+tip: There + fore: one word, with an e at the end.
+tags: suffix
+
+word: beneficial
+syllables: ben·e·fi·cial
+pos: adjective
+definition: helpful or good for you
+example: Regular exercise is beneficial to your health.
+tip: Benefit → beneficial: ben-e-fi-cial.
+tags: unstressed
+
+word: disadvantage
+syllables: dis·ad·van·tage
+pos: noun
+definition: something that makes a situation worse or harder
+example: The main disadvantage of the job is the long commute.
+tip: Dis + advantage: one s.
+tags: unstressed
+
+word: individual
+syllables: in·di·vid·u·al
+pos: adjective
+definition: single and separate, or for one person
+example: Each student gets individual feedback.
+tip: In-di-vid-u-al: five syllables.
+tags: unstressed
+
+word: society
+syllables: so·ci·e·ty
+pos: noun
+definition: people living together in a community
+example: Libraries play an important role in society.
+tip: Social → society: so-ci-e-ty.
+tags: unstressed, ie-ei
+
+word: unemployment
+syllables: un·em·ploy·ment
+pos: noun
+definition: the state of not having a paid job
+example: Unemployment fell slightly last year.
+tip: Un + employ + ment: one n at the start.
+tags: suffix
+
+word: technology
+syllables: tech·nol·o·gy
+pos: noun
+definition: the use of science to make useful machines and tools
+example: New technology has changed the way we shop.
+tip: Tech + nology: ch said as k.
+tags: silent
+
+word: pollution
+syllables: pol·lu·tion
+pos: noun
+definition: dirty or harmful substances in the air, water or land
+example: Traffic is the main cause of air pollution in the city.
+tip: Pollute → pollution: double l.
+tags: double

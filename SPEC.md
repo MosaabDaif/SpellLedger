@@ -117,8 +117,8 @@ Verify every attribute name with `nix eval --raw nixpkgs#<attr>.name` (`nix sear
 - `<leader>` is Space by default (configurable).
 - `K`: definition popup (vim's lookup key).
 - `<leader>l` says the word aloud; `<leader>s` says the sentence.
-- `<leader>h` hint: reveals the next letter. Using a hint makes the rating Hard.
-- On the result screen: `Enter` or `n` goes to the next card. `1` to `4` override the FSRS rating (Again / Hard / Good / Easy) before moving on. `gm` writes or edits a mnemonic for the word. `dd` suspends the word, and `u` undoes that.
+- `<leader>h` hint: shows `hint: outl` above the box, one letter more than the right start I've typed. It never edits the box, and works on Recall cards only. Any hint makes the rating Hard; hints covering half the letters or more make it Again (giving up), with no labels.
+- On the result screen (NORMAL, no box): `Enter` or `n` goes to the next card. `1` to `4` override the FSRS rating (Again / Hard / Good / Easy) and move on; an unrated answer says why. `gm` writes or edits a mnemonic for the word (a command-line prompt: Enter saves, Esc cancels). `dd` suspends the word (a second `dd` brings it back), and `u` undoes that; its re-show in the session is kept. `K` before answering shows the entry with the word hidden.
 
 ### Lists (words, slips)
 
@@ -161,9 +161,9 @@ s.keymap.set("n", "<leader>h", "hint")
 2. Other due reviews, lowest recall probability first.
 3. New words, up to `new_per_day`: words I captured from reading, then the plan's pack if a plan is running, then the built-in packs in order.
 
-- After `session_size` cards, show a short summary: right first time, words to watch, and how many are due tomorrow. `Enter` keeps going; `:q` stops.
+- A batch is `session_size` words (first presentations; re-shows don't count in `3/20`). When the batch and its re-shows are done, show a short summary: right first time (the first Recall answer), words to watch, and how many are due tomorrow. `Enter` builds the next batch; `:q` stops.
 - After a break, never dump the whole backlog. Each session still has `session_size` cards, picked by lowest recall probability, so overdue words spread over the next few days.
-- If nothing is due and the new-word limit is used up, offer my weakest words. Never show an empty screen.
+- If nothing is due and the new-word limit is used up, start my weakest words automatically (`Nothing due · practising your weakest words`), unseen ones first. Never show an empty screen.
 - Save every answer immediately, so `:q` or `Ctrl-c` can quit at any moment without losing anything.
 
 **First run:** create the database, seed the built-in packs, put "outline" in the error log as entry #1 (I wrote it as "out line"), show the start hint, and go straight to practice.
@@ -172,7 +172,7 @@ s.keymap.set("n", "<leader>h", "hint")
 
 ### Three card modes
 
-A word moves up a mode after consecutive successes and down after a miss. The mode is worked out from the word's history each time, not stored: Study if it has no graded success yet or its last two graded answers were wrong; Listen if its stability passes `listen_after_days` and a TTS engine is available now; otherwise Recall.
+A word moves up a mode after consecutive successes and down after a miss. The mode is worked out from the word's history each time, not stored: Study if it has no graded attempt yet or its last two graded answers were wrong (so the seeded "outline", with one graded miss, opens in Recall and first run starts with typing); Listen if its stability passes `listen_after_days` and a TTS engine is available now; otherwise Recall.
 
 1. **Study** (look, cover, write, check): for new words and any word missed twice in a row. Shows the word in syllables, the memory tip and the example sentence. `Enter` covers it, then I type it from memory. Study is never graded: it is always followed by a Recall re-show later in the same session, and that Recall answer is the day's graded review. So nothing loops in ungraded Study.
 2. **Recall** (the default): the front shows the part of speech, letter count, definition, and the example sentence with the word gapped. I type the word.
@@ -181,7 +181,7 @@ A word moves up a mode after consecutive successes and down after a miss. The mo
 ### After I submit
 
 - **Correct:** a short confirmation, the word in syllables, and the tip. `Enter` for the next card.
-- **Wrong:** the proof-marks view (below), the error labels each with a one-line fix tip, then a retype box in INSERT. I must type the correct spelling once to continue. For words I've missed twice, hide the proof view during the retype (cover, then write). The word comes back 3 to 7 cards later in the same session, one mode easier. That re-show is ungraded: only the first graded answer per word per day counts.
+- **Wrong:** the proof-marks view (below), the error labels each with a one-line fix tip, then a retype box in INSERT. I must type the correct spelling once to continue (a wrong retype clears the box), then the result screen. For words I've missed twice, show the proof first, then hide it during the retype (look, cover, write). Retypes are saved as ungraded attempts. The word comes back 3 to 7 cards later in the same session, one mode easier. That re-show is ungraded: only the first graded answer per word per day counts.
 
 ### FSRS
 

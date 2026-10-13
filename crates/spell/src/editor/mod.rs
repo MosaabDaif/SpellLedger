@@ -113,10 +113,6 @@ impl Editor {
         self.buf.text()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
-    }
-
     pub fn mode(&self) -> EditMode {
         self.mode
     }

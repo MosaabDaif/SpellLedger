@@ -70,5 +70,5 @@ this file disagree, the spec wins.
 - `nix develop` for the toolchain (nixpkgs' own Rust; no overlay); `nix flake check` runs fmt, clippy (`-D warnings`)
   and nextest; `nix build` builds `spell`.
 - Flakes only see files git knows about: `git add` new files before `nix build`.
-- The crane source filter keeps Cargo sources plus `*.sql` and `*.snap`; extend it in
+- The crane source filter keeps Cargo sources plus `*.sql`, `*.snap` and `*.pack`; extend it in
   `flake.nix` if the build starts reading another kind of file.

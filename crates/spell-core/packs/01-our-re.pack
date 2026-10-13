@@ -1,0 +1,145 @@
+pack: our-re
+title: -our and -re
+rule: British English writes -our where American has -or (colour, honour) and -re where it has -er (centre, theatre). Humorous and glamorous drop the u before -ous.
+
+word: colour
+syllables: col·our
+pos: noun
+definition: what something looks like because of the light it reflects, such as red or blue
+example: She painted the front door a deep green colour.
+tip: British -our: colour, like flavour and honour.
+us: color
+tags: our-re
+
+word: behaviour
+syllables: be·hav·iour
+pos: noun
+definition: the way a person or animal acts
+example: The teacher praised the children's behaviour on the school trip.
+tip: Behave + -iour: behaviour keeps the British u.
+us: behavior
+tags: our-re
+
+word: centre
+syllables: cen·tre
+pos: noun
+definition: the middle point or part of something
+example: We met in a café in the centre of town.
+tip: British -re: centre, theatre, metre.
+us: center
+tags: our-re
+
+word: metre
+syllables: me·tre
+pos: noun
+definition: a unit for measuring length, a little more than three feet
+example: The swimming pool is twenty-five metres long, and each lane is about a metre wide.
+tip: A metre measures length; a meter is a device (a gas meter).
+us: meter
+tags: our-re
+
+word: humorous
+syllables: hu·mor·ous
+pos: adjective
+definition: funny and making people laugh
+example: He gave a short, humorous speech at his sister's wedding.
+tip: Humour drops its u before -ous: humorous.
+tags: our-re
+
+word: glamorous
+syllables: glam·or·ous
+pos: adjective
+definition: attractive in an exciting and expensive way
+example: The film star led a glamorous life in London.
+tip: Glamour drops its u before -ous: glamorous.
+tags: our-re
+
+word: honour
+syllables: hon·our
+pos: noun
+definition: great respect, or a privilege that makes you proud
+example: It was an honour to meet the author after the talk.
+tip: British -our, and a silent h: honour.
+us: honor
+tags: our-re, silent
+
+word: favour
+syllables: fa·vour
+pos: noun
+definition: something kind that you do to help someone
+example: Could you do me a favour and water the plants?
+tip: British -our: favour, favourite.
+us: favor
+tags: our-re
+
+word: neighbour
+syllables: neigh·bour
+pos: noun
+definition: someone who lives next to you or near you
+example: Our neighbour kindly fed the cat while we were away.
+tip: Neigh- (like a horse) + -bour: neighbour.
+us: neighbor
+tags: our-re, ie-ei
+
+word: labour
+syllables: la·bour
+pos: noun
+definition: hard physical work, or workers as a group
+example: The new kitchen cost more in labour than in materials.
+tip: British -our: labour, as in the Labour Party.
+us: labor
+tags: our-re
+
+word: rumour
+syllables: ru·mour
+pos: noun
+definition: a story that people pass on although it may not be true
+example: There is a rumour that the shop will close next month.
+tip: British -our: rumour, humour, tumour.
+us: rumor
+tags: our-re
+
+word: flavour
+syllables: fla·vour
+pos: noun
+definition: the particular taste of a food or drink
+example: This soup has a lovely smoky flavour.
+tip: British -our: flavour, colour, favour.
+us: flavor
+tags: our-re
+
+word: theatre
+syllables: the·a·tre
+pos: noun
+definition: a building where people go to watch plays
+example: We booked tickets for a play at the local theatre.
+tip: British -re: theatre, centre.
+us: theater
+tags: our-re
+
+word: fibre
+syllables: fi·bre
+pos: noun
+definition: a thin thread of material, or the part of food that helps digestion
+example: Brown bread contains more fibre than white bread.
+tip: British -re: fibre, like centre and litre.
+us: fiber
+tags: our-re
+
+word: litre
+syllables: li·tre
+pos: noun
+definition: a unit for measuring liquid, a little less than two pints
+example: Add half a litre of milk to the mixture.
+tip: British -re: litre, metre.
+us: liter
+tags: our-re
+
+word: sombre
+syllables: som·bre
+pos: adjective
+definition: sad and serious, or dark in colour
+example: The mood at the meeting was sombre after the bad news.
+tip: British -re: sombre, like centre.
+us: somber
+tags: our-re

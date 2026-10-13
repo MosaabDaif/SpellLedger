@@ -4,6 +4,7 @@ use ratatui::backend::TestBackend;
 use std::path::PathBuf;
 
 use crate::tui::commands::COMMANDS;
+use crate::tui::practice::Screen;
 
 /// Fixed paths, so screens that show them are the same everywhere.
 fn paths() -> Paths {
@@ -16,7 +17,10 @@ fn paths() -> Paths {
 
 /// An app that keeps its command history in memory only.
 fn app_with(config: Config) -> App {
-    let ledger = Ledger::open_in_memory().unwrap();
+    let mut ledger = Ledger::open_in_memory().unwrap();
+    // As `main` does: the built-in words, and "outline" due first.
+    let calendar = Calendar::new(TimeZone::UTC, spell_core::day::DEFAULT_DAY_STARTS);
+    spell_core::seed::seed(ledger.conn_mut(), Timestamp::now(), &calendar).unwrap();
     let mut app = App::new(ledger, paths(), config, TimeZone::UTC, false);
     app.history_file = None;
     app
@@ -60,6 +64,18 @@ fn command(app: &mut App, line: &str) {
 
 fn prompt_text(app: &App) -> String {
     app.prompt.as_ref().expect("a prompt is open").line.text()
+}
+
+/// The hint above the box, if any.
+fn hint(app: &App) -> Option<String> {
+    match &app.practice.screen {
+        Screen::Answer(shown) => shown.hint_text(),
+        _ => None,
+    }
+}
+
+fn is_retype(app: &App) -> bool {
+    matches!(app.practice.screen, Screen::Retype { .. })
 }
 
 fn screen(app: &mut App, width: u16, height: u16) -> String {
@@ -260,10 +276,7 @@ fn leader_mappings_wait_then_act() {
     press_at(&mut app, ' ', now);
     assert_eq!(app.status().pending, "Space");
     press_at(&mut app, 'h', now);
-    assert_eq!(
-        app.message,
-        Some(Message::Info("Hints arrive with practice in M2".into()))
-    );
+    assert_eq!(hint(&app).as_deref(), Some("hint: o"));
     assert_eq!(app.status().pending, "");
 }
 
@@ -294,10 +307,7 @@ fn set_leader_takes_effect_at_once() {
     let mut app = app();
     command(&mut app, "set leader=,");
     type_text(&mut app, ",h");
-    assert_eq!(
-        app.message,
-        Some(Message::Info("Hints arrive with practice in M2".into()))
-    );
+    assert_eq!(hint(&app).as_deref(), Some("hint: o"));
 }
 
 #[test]
@@ -675,10 +685,7 @@ fn a_key_that_breaks_a_mapping_still_counts() {
     press(&mut enter, KeyCode::Esc);
     type_text(&mut enter, " ");
     press(&mut enter, KeyCode::Enter);
-    assert_eq!(
-        enter.message,
-        Some(Message::Info("Answers are checked from M2 on".into()))
-    );
+    assert!(is_retype(&enter), "abc was checked, and it's wrong");
     // On the help page, `g` then Esc or q still closes it.
     for close in [KeyCode::Esc, KeyCode::Char('q')] {
         let mut help = app();
@@ -739,12 +746,8 @@ fn enter_submits_even_halfway_through_a_command() {
     press(&mut app, KeyCode::Esc);
     type_text(&mut app, "2d");
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.editor.text(), "abc");
     assert_eq!(app.status().pending, "");
-    assert_eq!(
-        app.message,
-        Some(Message::Info("Answers are checked from M2 on".into()))
-    );
+    assert!(is_retype(&app), "abc was checked as it was");
 }
 
 #[test]
@@ -787,3 +790,5 @@ fn command_history_survives_a_restart_but_try_is_never_kept() {
     assert!(!saved.contains("seperate"), "{saved}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+mod practice;

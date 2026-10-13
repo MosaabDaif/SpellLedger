@@ -8,6 +8,9 @@ use rusqlite::{Connection, OptionalExtension};
 
 pub use migrations::{SCHEMA_VERSION, schema_version};
 
+/// A SQLite result, for callers (the TUI) that don't depend on rusqlite themselves.
+pub type SqlResult<T> = rusqlite::Result<T>;
+
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
     #[error("could not create {path}: {source}")]
@@ -87,6 +90,11 @@ impl Ledger {
 
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// For transactions.
+    pub fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 }
 

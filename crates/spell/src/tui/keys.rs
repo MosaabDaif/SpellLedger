@@ -20,6 +20,8 @@ pub enum Context {
     Answer,
     /// The `:` command line and the `/` search line.
     Prompt,
+    /// Practice screens without a box: Study before covering, the result, the summary.
+    Card,
     /// The `:help` overlay.
     Help,
     /// Checked before every other context.
@@ -28,9 +30,10 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order `:help` lists them.
-    pub const ALL: [Context; 5] = [
+    pub const ALL: [Context; 6] = [
         Context::Typing,
         Context::Answer,
+        Context::Card,
         Context::Prompt,
         Context::Help,
         Context::Everywhere,
@@ -40,6 +43,7 @@ impl Context {
         match self {
             Context::Typing => "Answer box, typing (INSERT)",
             Context::Answer => "Answer box (NORMAL)",
+            Context::Card => "Study, result and summary screens (NORMAL, no box)",
             Context::Prompt => "Command line (:) and search (/)",
             Context::Help => "Help",
             Context::Everywhere => "Everywhere",
@@ -59,6 +63,14 @@ pub enum Action {
     Define,
     SayWord,
     SaySentence,
+    Next,
+    RateAgain,
+    RateHard,
+    RateGood,
+    RateEasy,
+    Mnemonic,
+    Suspend,
+    Undo,
     Run,
     Left,
     Right,
@@ -86,7 +98,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, for looking names up.
-    const ALL: [Action; 31] = [
+    const ALL: [Action; 39] = [
         Action::Submit,
         Action::Normal,
         Action::CommandLine,
@@ -95,6 +107,14 @@ impl Action {
         Action::Define,
         Action::SayWord,
         Action::SaySentence,
+        Action::Next,
+        Action::RateAgain,
+        Action::RateHard,
+        Action::RateGood,
+        Action::RateEasy,
+        Action::Mnemonic,
+        Action::Suspend,
+        Action::Undo,
         Action::Run,
         Action::Left,
         Action::Right,
@@ -131,6 +151,14 @@ impl Action {
             Action::Define => "define",
             Action::SayWord => "say_word",
             Action::SaySentence => "say_sentence",
+            Action::Next => "next",
+            Action::RateAgain => "rate_again",
+            Action::RateHard => "rate_hard",
+            Action::RateGood => "rate_good",
+            Action::RateEasy => "rate_easy",
+            Action::Mnemonic => "mnemonic",
+            Action::Suspend => "suspend",
+            Action::Undo => "undo",
             Action::Run => "run",
             Action::Left => "left",
             Action::Right => "right",
@@ -168,14 +196,22 @@ impl Action {
 
     pub fn describe(self) -> &'static str {
         match self {
-            Action::Submit => "check the answer",
+            Action::Submit => "check the answer, or go on",
             Action::Normal => "back to NORMAL",
             Action::CommandLine => "command line",
             Action::Help => "this help",
-            Action::Hint => "hint: the next letter (from M2)",
-            Action::Define => "the definition (from M2)",
+            Action::Hint => "hint: the next letter (makes the rating Hard)",
+            Action::Define => "the definition (the word hidden until I answer)",
             Action::SayWord => "say the word aloud (from M7)",
             Action::SaySentence => "say the sentence aloud (from M7)",
+            Action::Next => "the next card",
+            Action::RateAgain => "rate it Again instead, and go on",
+            Action::RateHard => "rate it Hard instead, and go on",
+            Action::RateGood => "rate it Good instead, and go on",
+            Action::RateEasy => "rate it Easy instead, and go on",
+            Action::Mnemonic => "write or edit my mnemonic for the word",
+            Action::Suspend => "suspend the word (or bring it back)",
+            Action::Undo => "bring a suspended word back",
             Action::Run => "run the command or search",
             Action::Left => "cursor left",
             Action::Right => "cursor right",
@@ -230,9 +266,10 @@ impl Default for Keymap {
     fn default() -> Self {
         use Action::*;
         use KeyCode::{BackTab, Backspace as Bs, Down as DownKey, End, Enter, Esc, Home, Tab};
-        let (typing, answer, prompt, help, everywhere) = (
+        let (typing, answer, card, prompt, help, everywhere) = (
             Context::Typing,
             Context::Answer,
+            Context::Card,
             Context::Prompt,
             Context::Help,
             Context::Everywhere,
@@ -255,6 +292,24 @@ impl Default for Keymap {
             (answer, leader('h'), Hint),
             (answer, leader('l'), SayWord),
             (answer, leader('s'), SaySentence),
+            (card, code(Enter), Submit),
+            (card, one('n'), Next),
+            (card, one('1'), RateAgain),
+            (card, one('2'), RateHard),
+            (card, one('3'), RateGood),
+            (card, one('4'), RateEasy),
+            (
+                card,
+                vec![Token::Key(Key::plain('g')), Token::Key(Key::plain('m'))],
+                Mnemonic,
+            ),
+            (card, vec![Token::Key(Key::plain('d')); 2], Suspend),
+            (card, one('u'), Undo),
+            (card, one('K'), Define),
+            (card, one(':'), CommandLine),
+            (card, one('?'), Help),
+            (card, leader('l'), SayWord),
+            (card, leader('s'), SaySentence),
             (prompt, code(Enter), Run),
             (prompt, code(Esc), Normal),
             (prompt, code(Bs), Backspace),
@@ -323,7 +378,7 @@ impl Keymap {
             .ok_or_else(|| format!("unknown action: {rhs} (see :help keys)"))?;
         let candidates: &[Context] = match mode {
             "i" => &[Context::Typing],
-            "n" => &[Context::Answer, Context::Help],
+            "n" => &[Context::Answer, Context::Card, Context::Help],
             other => return Err(format!("mode must be \"n\" or \"i\", not {other:?}")),
         };
         // A mapping applies wherever its action makes sense in that mode.
@@ -542,6 +597,9 @@ mod tests {
         assert!(rows.contains(&("gg".to_string(), "go to the top")));
         assert!(rows.contains(&("q".to_string(), "close")));
         let answer = map.help_rows(Context::Answer);
-        assert!(answer.contains(&("<leader>h".to_string(), "hint: the next letter (from M2)")));
+        assert!(answer.contains(&(
+            "<leader>h".to_string(),
+            "hint: the next letter (makes the rating Hard)"
+        )));
     }
 }

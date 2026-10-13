@@ -18,13 +18,17 @@ use super::line::LineBuffer;
 pub enum PromptKind {
     Command,
     Search,
+    /// `gm`: my mnemonic for the word on screen. Enter saves, Esc cancels.
+    Mnemonic,
 }
 
 impl PromptKind {
-    pub fn lead(self) -> char {
+    /// What the line starts with.
+    pub fn lead(self) -> &'static str {
         match self {
-            PromptKind::Command => ':',
-            PromptKind::Search => '/',
+            PromptKind::Command => ":",
+            PromptKind::Search => "/",
+            PromptKind::Mnemonic => "mnemonic: ",
         }
     }
 }
@@ -96,7 +100,9 @@ impl History {
         if line.trim().is_empty() {
             return;
         }
-        let list = self.list_mut(kind);
+        let Some(list) = self.list_mut(kind) else {
+            return;
+        };
         // Entering a line again moves it to the end instead of keeping two copies.
         list.retain(|l| l != line);
         list.push(line.to_string());
@@ -109,22 +115,32 @@ impl History {
         match kind {
             PromptKind::Command => &self.commands,
             PromptKind::Search => &self.searches,
+            // Mnemonics are about one word each: no history.
+            PromptKind::Mnemonic => &[],
         }
     }
 
-    fn list_mut(&mut self, kind: PromptKind) -> &mut Vec<String> {
+    fn list_mut(&mut self, kind: PromptKind) -> Option<&mut Vec<String>> {
         match kind {
-            PromptKind::Command => &mut self.commands,
-            PromptKind::Search => &mut self.searches,
+            PromptKind::Command => Some(&mut self.commands),
+            PromptKind::Search => Some(&mut self.searches),
+            PromptKind::Mnemonic => None,
         }
     }
 }
 
 impl Prompt {
     pub fn new(kind: PromptKind) -> Prompt {
+        Prompt::with_text(kind, "")
+    }
+
+    /// A prompt that starts with `text` in it, the cursor at the end.
+    pub fn with_text(kind: PromptKind, text: &str) -> Prompt {
+        let mut line = LineBuffer::default();
+        line.set(text, usize::MAX);
         Prompt {
             kind,
-            line: LineBuffer::default(),
+            line,
             completion: None,
             browsing: None,
         }
@@ -231,7 +247,12 @@ fn candidates(before: &str) -> (usize, Vec<String>) {
         return (start, Vec::new());
     };
     let words: Vec<String> = match info.complete {
-        Complete::Nothing | Complete::Packs => Vec::new(),
+        Complete::Nothing => Vec::new(),
+        Complete::Packs => spell_core::packs::library()
+            .packs
+            .into_iter()
+            .map(|p| p.slug)
+            .collect(),
         Complete::Options => OPTIONS.iter().map(|o| o.name.to_string()).collect(),
         Complete::HelpTopics => SECTIONS
             .iter()

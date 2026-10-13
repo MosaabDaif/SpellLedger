@@ -6,6 +6,7 @@ mod help;
 mod keys;
 mod line;
 mod mode;
+mod practice;
 mod prompt;
 mod statusline;
 mod terminal;

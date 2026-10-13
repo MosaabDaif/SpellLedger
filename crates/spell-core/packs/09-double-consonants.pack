@@ -1,0 +1,59 @@
+pack: double-consonants
+title: Double consonants and silent letters
+rule: Count the consonants syllable by syllable: ac-com-mo-date has two c's and two m's, em-bar-rass two r's and two s's. Some letters are never heard: the p in receipt, the h in rhythm, the ueue in queue.
+
+word: accommodate
+syllables: ac·com·mo·date
+pos: verb
+definition: to provide a place to stay, or to have enough space for
+example: The hotel can accommodate two hundred guests.
+tip: Big enough for two c's and two m's: ac-com-mo-date.
+tags: double
+
+word: embarrass
+syllables: em·bar·rass
+pos: verb
+definition: to make someone feel shy or ashamed
+example: Please don't embarrass me in front of my friends.
+tip: Really red, so shy: two r's, two s's.
+tags: double
+
+word: occurrence
+syllables: oc·cur·rence
+pos: noun
+definition: something that happens
+example: Flooding is a common occurrence here in winter.
+tip: Occur doubles its r before -ence: oc-cur-rence.
+tags: double, suffix
+
+word: committee
+syllables: com·mit·tee
+pos: noun
+definition: a group of people chosen to make decisions
+example: The committee meets once a month.
+tip: Double m, double t, double e: com-mit-tee.
+tags: double
+
+word: receipt
+syllables: re·ceipt
+pos: noun
+definition: a piece of paper that shows you have paid
+example: Keep the receipt in case you need to return it.
+tip: A silent p, and ei after c: re-ceipt.
+tags: silent, ie-ei
+
+word: rhythm
+syllables: rhythm
+pos: noun
+definition: a regular, repeated pattern of sounds or movements
+example: Clap along to the rhythm of the song.
+tip: Rhythm Helps Your Two Hips Move.
+tags: silent
+
+word: queue
+syllables: queue
+pos: noun
+definition: a line of people waiting for something
+example: There was a long queue outside the bakery.
+tip: Q, then ueue: one letter said, four silent.
+tags: silent

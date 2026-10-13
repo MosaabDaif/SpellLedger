@@ -29,6 +29,11 @@ pub struct Theme {
     pub input: Style,
     /// The line that matched a `/` search.
     pub search_match: Style,
+    /// A right answer's ✓.
+    pub good: Style,
+    /// Wrong or extra letters in the proof view (struck through as
+    /// well, and marked in the row below, so colour is never the only sign).
+    pub bad: Style,
 }
 
 /// True when `NO_COLOR` is set to anything but the empty string (see no-color.org).
@@ -83,6 +88,10 @@ impl Theme {
             search_match: Style::new()
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::UNDERLINED),
+            good: Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+            bad: Style::new()
+                .fg(Color::Red)
+                .add_modifier(Modifier::CROSSED_OUT),
         }
     }
 
@@ -115,6 +124,8 @@ impl Theme {
             error: Style::new().fg(RED).add_modifier(Modifier::BOLD),
             input: Style::new().fg(TEXT).add_modifier(Modifier::BOLD),
             search_match: Style::new().fg(YELLOW).add_modifier(Modifier::UNDERLINED),
+            good: Style::new().fg(GREEN).add_modifier(Modifier::BOLD),
+            bad: Style::new().fg(RED).add_modifier(Modifier::CROSSED_OUT),
         }
     }
 
@@ -136,6 +147,8 @@ impl Theme {
             error: Style::new().add_modifier(Modifier::BOLD),
             input: Style::new().add_modifier(Modifier::BOLD),
             search_match: Style::new().add_modifier(Modifier::UNDERLINED),
+            good: Style::new().add_modifier(Modifier::BOLD),
+            bad: Style::new().add_modifier(Modifier::CROSSED_OUT),
         }
     }
 }
@@ -144,7 +157,7 @@ impl Theme {
 mod tests {
     use super::*;
 
-    fn all(t: &Theme) -> [Style; 13] {
+    fn all(t: &Theme) -> [Style; 15] {
         [
             t.text,
             t.dim,
@@ -159,6 +172,8 @@ mod tests {
             t.error,
             t.input,
             t.search_match,
+            t.good,
+            t.bad,
         ]
     }
 

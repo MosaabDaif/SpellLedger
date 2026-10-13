@@ -1,0 +1,147 @@
+pack: double-silent
+title: Double and silent letters
+rule: Some letters are written twice (committee, millennium, parallel) and some are never heard (island, listen, castle, doubt, autumn). Say each word slowly as it's spelt to fix the letters in your memory.
+
+word: committee
+
+word: occasion
+syllables: oc·ca·sion
+pos: noun
+definition: a special event, or a particular time when something happens
+example: A wedding is a happy occasion.
+tip: Two c's, one s: oc-ca-sion.
+tags: double
+
+word: unnecessary
+syllables: un·nec·es·sar·y
+pos: adjective
+definition: not needed
+example: Please avoid unnecessary journeys in the snow.
+tip: Un + necessary: double n, one c, double s.
+tags: double, unstressed
+
+word: success
+syllables: suc·cess
+pos: noun
+definition: achieving what you wanted
+example: The concert was a great success.
+tip: Two c's and two s's: suc-cess.
+tags: double
+
+word: possession
+syllables: pos·ses·sion
+pos: noun
+definition: something that you own
+example: The watch was his most treasured possession.
+tip: Four s's: pos-ses-sion.
+tags: double
+
+word: millennium
+syllables: mil·len·ni·um
+pos: noun
+definition: a period of a thousand years
+example: The city celebrated the new millennium with fireworks.
+tip: Double l and double n: mil-len-ni-um.
+tags: double
+
+word: parallel
+syllables: par·al·lel
+pos: adjective
+definition: side by side and always the same distance apart
+example: The two roads run parallel to each other.
+tip: The two l's in the middle are parallel: par-al-lel.
+tags: double
+
+word: colleague
+syllables: col·league
+pos: noun
+definition: someone you work with
+example: A colleague covered my shift on Friday.
+tip: Double l, then league: col-league.
+tags: double, silent
+
+word: Wednesday
+
+word: island
+syllables: is·land
+pos: noun
+definition: a piece of land with water all around it
+example: They spent the summer on a Greek island.
+tip: An island is land: silent s.
+tags: silent
+
+word: listen
+syllables: lis·ten
+pos: verb
+definition: to pay attention to a sound
+example: Listen carefully to the instructions.
+tip: Silent t: lis-ten, like glisten.
+tags: silent
+
+word: castle
+syllables: cas·tle
+pos: noun
+definition: a large strong building with thick walls
+example: We visited a castle on the coast.
+tip: Silent t: cas-tle, like whistle.
+tags: silent
+
+word: honest
+syllables: hon·est
+pos: adjective
+definition: telling the truth
+example: Please give me an honest answer.
+tip: Silent h: an honest answer.
+tags: silent
+
+word: doubt
+syllables: doubt
+pos: noun
+definition: a feeling of not being sure
+example: There is no doubt that she is right.
+tip: Silent b: doubt, like debt.
+tags: silent
+
+word: debt
+syllables: debt
+pos: noun
+definition: money that you owe
+example: He paid off his debt in two years.
+tip: Silent b: debt, from Latin debitum.
+tags: silent
+
+word: answer
+syllables: an·swer
+pos: noun
+definition: what you say or write in reply
+example: I don't know the answer to that question.
+tip: Silent w: an-swer.
+tags: silent
+
+word: autumn
+syllables: au·tumn
+pos: noun
+definition: the season between summer and winter
+example: The leaves turn red in autumn.
+tip: Silent n: autumn, but autumnal.
+tags: silent
+
+word: psychology
+syllables: psy·chol·o·gy
+pos: noun
+definition: the study of the mind and behaviour
+example: She is studying psychology at university.
+tip: Silent p, then ch said as k: psy-chol-o-gy.
+tags: silent
+
+word: foreign
+
+word: rhythm
+
+word: mischievous
+syllables: mis·chie·vous
+pos: adjective
+definition: playful and likely to cause small trouble
+example: The mischievous puppy chewed my slippers.
+tip: Mischief + -vous: three syllables, mis-chie-vous.
+tags: ie-ei

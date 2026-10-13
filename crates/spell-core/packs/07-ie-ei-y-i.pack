@@ -1,0 +1,123 @@
+pack: ie-ei-y-i
+title: ie, ei and y to i
+rule: i before e (believe, achieve) except after c (receive, ceiling). Weird, seize, either, neither, foreign and height break the rule: learn them. A consonant + y becomes i before a suffix: happy → happily, busy → business, beauty → beautiful.
+
+word: receive
+syllables: re·ceive
+pos: verb
+definition: to get something that someone gives or sends you
+example: Did you receive my email this morning?
+tip: After c, e before i: receive.
+tags: ie-ei
+
+word: believe
+syllables: be·lieve
+pos: verb
+definition: to think that something is true
+example: I believe she will win the race.
+tip: Never believe a lie: be-LIE-ve.
+tags: ie-ei
+
+word: weird
+syllables: weird
+pos: adjective
+definition: very strange
+example: I heard a weird noise in the attic.
+tip: Weird is weird: it breaks the ie rule.
+tags: ie-ei
+
+word: seize
+syllables: seize
+pos: verb
+definition: to take hold of something quickly and firmly
+example: Seize the chance while you can.
+tip: Seize breaks the rule: ei without a c.
+tags: ie-ei
+
+word: business
+syllables: bus·i·ness
+pos: noun
+definition: buying and selling, or a company
+example: She runs a small business from home.
+tip: Busy + -ness: the y becomes i, bus-i-ness.
+tags: y-i, silent
+
+word: happily
+syllables: hap·pi·ly
+pos: adverb
+definition: in a happy way
+example: The children played happily in the garden.
+tip: Happy + -ly: the y becomes i, happily.
+tags: y-i
+
+word: ceiling
+syllables: ceil·ing
+pos: noun
+definition: the top surface of a room
+example: There is a crack in the bedroom ceiling.
+tip: After c, e before i: ceiling.
+tags: ie-ei
+
+word: deceive
+syllables: de·ceive
+pos: verb
+definition: to make someone believe something that is not true
+example: The advert tried to deceive customers.
+tip: After c, e before i: deceive, like receive.
+tags: ie-ei
+
+word: achieve
+syllables: a·chieve
+pos: verb
+definition: to succeed in doing something after effort
+example: You can achieve a lot in a year.
+tip: No c just before it: i before e, achieve.
+tags: ie-ei
+
+word: foreign
+syllables: for·eign
+pos: adjective
+definition: from or about another country
+example: She speaks three foreign languages.
+tip: Foreign breaks the rule: ei, and a silent g.
+tags: ie-ei, silent
+
+word: height
+syllables: height
+pos: noun
+definition: how tall something or someone is
+example: The fence is about the height of a man.
+tip: Height breaks the rule: ei, like weight.
+tags: ie-ei
+
+word: either
+syllables: ei·ther
+pos: determiner
+definition: one or the other of two
+example: You can sit on either side of the table.
+tip: Either and neither break the rule: ei.
+tags: ie-ei
+
+word: neither
+syllables: nei·ther
+pos: determiner
+definition: not one and not the other of two
+example: Neither answer is correct.
+tip: N + either: neither, ei.
+tags: ie-ei
+
+word: beautiful
+syllables: beau·ti·ful
+pos: adjective
+definition: very pleasant to look at
+example: The view from the hill was beautiful.
+tip: Beauty + -ful: the y becomes i, beau-ti-ful.
+tags: y-i
+
+word: easily
+syllables: eas·i·ly
+pos: adverb
+definition: without difficulty
+example: She passed the exam easily.
+tip: Easy + -ly: the y becomes i, easily.
+tags: y-i

@@ -1,0 +1,123 @@
+pack: suffix
+title: Suffix rules
+rule: Before a suffix that starts with a vowel, drop a silent e (make → making) and double a single final consonant after a single stressed vowel (stop → stopped, begin → beginning). Keep the e after c or g before -able (noticeable, manageable) so they stay soft.
+
+word: stopped
+syllables: stopped
+pos: verb
+definition: ended a movement or an action
+example: The rain stopped just before lunch.
+tip: Stop has a short vowel: double the p before -ed.
+tags: suffix, double
+
+word: beginning
+syllables: be·gin·ning
+pos: noun
+definition: the first part of something
+example: I missed the beginning of the film.
+tip: Be-GIN is stressed at the end: double the n, be-gin-ning.
+tags: suffix, double
+
+word: opening
+syllables: o·pen·ing
+pos: noun
+definition: the start of something, or a gap or hole
+example: The opening of the new library is on Saturday.
+tip: O-pen is stressed at the start: no double n.
+tags: suffix
+
+word: making
+syllables: mak·ing
+pos: verb
+definition: creating or producing something
+example: He is making a cake for her birthday.
+tip: Drop the silent e before -ing: make, making.
+tags: suffix
+
+word: noticeable
+syllables: no·tice·a·ble
+pos: adjective
+definition: easy to see or become aware of
+example: There has been a noticeable change in the weather.
+tip: Keep the e to keep the c soft: notice-able.
+tags: suffix
+
+word: preferred
+syllables: pre·ferred
+pos: adjective
+definition: liked more than the others
+example: Tea is my preferred drink in the morning.
+tip: Pre-FER is stressed at the end: double the r.
+tags: suffix, double
+
+word: occurred
+syllables: oc·curred
+pos: verb
+definition: happened
+example: The accident occurred late at night.
+tip: Oc-CUR stressed at the end: double the r, and double c at the start.
+tags: suffix, double
+
+word: hoping
+syllables: hop·ing
+pos: verb
+definition: wanting something to happen
+example: We are hoping for good weather tomorrow.
+tip: Hope drops its e: hoping (one p, long o).
+tags: suffix
+
+word: hopping
+syllables: hop·ping
+pos: verb
+definition: jumping on one foot
+example: The little boy was hopping around the garden.
+tip: Hop has a short o: double the p, hopping.
+tags: suffix, double
+
+word: writing
+syllables: writ·ing
+pos: noun
+definition: the activity of putting words on paper or a screen
+example: Her writing has improved a lot this year.
+tip: Write drops its e: writing, one t.
+tags: suffix
+
+word: written
+syllables: writ·ten
+pos: verb
+definition: put into words on paper or a screen
+example: The letter was written in pencil.
+tip: The short i doubles the t: writ-ten.
+tags: suffix, double
+
+word: manageable
+syllables: man·age·a·ble
+pos: adjective
+definition: possible to deal with or control
+example: The workload is busy but manageable.
+tip: Keep the e to keep the g soft: manage-able.
+tags: suffix
+
+word: argument
+syllables: ar·gu·ment
+pos: noun
+definition: an angry disagreement, or reasons given for an opinion
+example: They had an argument about money.
+tip: Argue loses its e: argument (no e after the u).
+tags: suffix
+
+word: truly
+syllables: tru·ly
+pos: adverb
+definition: really and sincerely
+example: I am truly sorry for the trouble.
+tip: True loses its e: truly.
+tags: suffix
+
+word: changeable
+syllables: change·a·ble
+pos: adjective
+definition: likely to become different often
+example: The weather in spring is very changeable.
+tip: Keep the e to keep the g soft: change-able.
+tags: suffix

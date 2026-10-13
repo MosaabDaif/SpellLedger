@@ -44,10 +44,6 @@ impl Buffer {
         lines.join("\n")
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.lines.len() == 1 && self.lines[0].is_empty()
-    }
-
     pub fn line_count(&self) -> usize {
         self.lines.len()
     }
@@ -111,7 +107,6 @@ mod tests {
         for text in ["", "outline", "two\nlines", "\n"] {
             assert_eq!(Buffer::from_text(text).text(), text);
         }
-        assert!(Buffer::from_text("").is_empty());
     }
 
     #[test]

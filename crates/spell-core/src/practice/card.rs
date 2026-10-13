@@ -1,0 +1,126 @@
+//! A word as practice sees it: what the card shows, its FSRS state, and its mode.
+
+use jiff::civil::Date;
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::day;
+use crate::scheduler::Memory;
+
+/// How a card is shown. Worked out from the word's history each time, never stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Look, cover, write: the word is shown first, then covered. Never graded.
+    Study,
+    /// The definition and the gapped sentence; I type the word.
+    Recall,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub word_id: i64,
+    pub headword: String,
+    pub syllables: Option<String>,
+    pub pos: Option<String>,
+    pub definition: Option<String>,
+    pub example: Option<String>,
+    pub tip: Option<String>,
+    pub mnemonic: Option<String>,
+    pub tags: Vec<String>,
+    pub us_form: Option<String>,
+    /// `None` until the first graded review.
+    pub memory: Option<Memory>,
+    pub due_day: Option<Date>,
+    pub last_review_day: Option<Date>,
+    pub suspended: bool,
+}
+
+impl Card {
+    /// The word in syllables (`ac·com·mo·date`), or plain if it has none.
+    pub fn syllabled(&self) -> &str {
+        self.syllables.as_deref().unwrap_or(&self.headword)
+    }
+
+    /// Due on or before `today`, or never reviewed but put in the queue (a word from
+    /// the error log, a new word already shown in Study).
+    pub fn is_due(&self, today: Date) -> bool {
+        self.due_day.is_some_and(|d| d <= today)
+    }
+}
+
+pub fn load(conn: &Connection, word_id: i64) -> rusqlite::Result<Option<Card>> {
+    conn.query_row(
+        "SELECT w.id, w.headword, w.syllables, w.pos, w.definition, w.example, w.tip,
+                w.mnemonic, w.tags, w.us_form,
+                c.stability, c.difficulty, c.due_day, c.last_review_day, c.suspended
+         FROM words w JOIN cards c ON c.word_id = w.id
+         WHERE w.id = ?1",
+        [word_id],
+        |r| {
+            let tags: String = r.get(8)?;
+            let stability: Option<f64> = r.get(10)?;
+            let difficulty: Option<f64> = r.get(11)?;
+            Ok(Card {
+                word_id: r.get(0)?,
+                headword: r.get(1)?,
+                syllables: r.get(2)?,
+                pos: r.get(3)?,
+                definition: r.get(4)?,
+                example: r.get(5)?,
+                tip: r.get(6)?,
+                mnemonic: r.get(7)?,
+                tags: serde_json::from_str(&tags).unwrap_or_default(),
+                us_form: r.get(9)?,
+                memory: stability
+                    .zip(difficulty)
+                    .map(|(stability, difficulty)| Memory {
+                        stability,
+                        difficulty,
+                    }),
+                due_day: parse_day(r.get(12)?),
+                last_review_day: parse_day(r.get(13)?),
+                suspended: r.get(14)?,
+            })
+        },
+    )
+    .optional()
+}
+
+fn parse_day(key: Option<String>) -> Option<Date> {
+    key.and_then(|k| k.parse().ok())
+}
+
+/// Study if the word has no graded attempt yet, or its last two were wrong;
+/// otherwise Recall. (Listen arrives in M7.)
+///
+/// A word with one graded miss and nothing else (the seeded "outline", a word I got
+/// wrong in `spell try`) is in Recall: I've tried it, so I type it from memory.
+pub fn mode_of(conn: &Connection, word_id: i64) -> rusqlite::Result<Mode> {
+    Ok(match last_two_graded(conn, word_id)?.as_slice() {
+        [] | [false, false] => Mode::Study,
+        _ => Mode::Recall,
+    })
+}
+
+/// Whether the word's last two graded attempts were both wrong ("missed twice"): the
+/// retype after such a miss is covered.
+pub fn missed_twice(conn: &Connection, word_id: i64) -> rusqlite::Result<bool> {
+    Ok(last_two_graded(conn, word_id)? == [false, false])
+}
+
+/// Whether the word's last two graded attempts were right, newest first.
+fn last_two_graded(conn: &Connection, word_id: i64) -> rusqlite::Result<Vec<bool>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT correct FROM attempts WHERE word_id = ?1 AND graded = 1
+         ORDER BY at DESC, id DESC LIMIT 2",
+    )?;
+    stmt.query_map([word_id], |r| r.get(0))?.collect()
+}
+
+/// Whether the word already has its graded review for `day`.
+pub fn reviewed_on(conn: &Connection, word_id: i64, day: Date) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM reviews WHERE word_id = ?1 AND day = ?2)",
+        params![word_id, day::key(day)],
+        |r| r.get(0),
+    )
+}

@@ -1,0 +1,138 @@
+pack: double-l
+title: Double L, single L
+rule: British English doubles a final l after a single vowel before -ed, -er, -ing and -ous, stressed or not: travelled, cancelled, marvellous. But some verbs end in a single l (enrol, fulfil, instil) and skilful has one l in each half.
+
+word: travelled
+syllables: trav·elled
+pos: verb
+definition: went from one place to another, especially far away
+example: We travelled across Scotland by train.
+tip: British doubles the l: travel, travelled, traveller.
+us: traveled
+tags: double-l, double
+
+word: cancelled
+syllables: can·celled
+pos: verb
+definition: decided that something planned will not happen
+example: The match was cancelled because of the rain.
+tip: British doubles the l: cancel, cancelled.
+us: canceled
+tags: double-l, double
+
+word: jewellery
+syllables: jew·el·lery
+pos: noun
+definition: rings, necklaces and other things you wear to decorate your body
+example: She keeps her jewellery in a small wooden box.
+tip: Jewel + -lery: jewellery, with a double l.
+us: jewelry
+tags: double-l, double
+
+word: enrol
+syllables: en·rol
+pos: verb
+definition: to put your name on a list to join a course or school
+example: You can enrol for the evening classes online.
+tip: Enrol has one l (but enrolled, enrolling double it).
+us: enroll
+tags: double-l
+
+word: fulfil
+syllables: ful·fil
+pos: verb
+definition: to do or achieve what was hoped for or promised
+example: He worked hard to fulfil his dream of becoming a pilot.
+tip: Ful-fil: one l at each end in British English.
+us: fulfill
+tags: double-l
+
+word: skilful
+syllables: skil·ful
+pos: adjective
+definition: very good at doing something
+example: She is a skilful player with quick feet.
+tip: Skill drops an l, and -ful has one: skilful.
+us: skillful
+tags: double-l
+
+word: modelling
+syllables: mod·el·ling
+pos: noun
+definition: the work of a fashion model, or making a model of something
+example: She did some modelling while she was at university.
+tip: British doubles the l: model, modelling.
+us: modeling
+tags: double-l, double
+
+word: labelled
+syllables: la·belled
+pos: verb
+definition: put a label on something
+example: Every jar in the kitchen is labelled.
+tip: British doubles the l: label, labelled.
+us: labeled
+tags: double-l, double
+
+word: counsellor
+syllables: coun·sel·lor
+pos: noun
+definition: someone trained to listen to people and give advice
+example: The school counsellor helped him deal with his worries.
+tip: Counsel + -lor: counsellor, double l.
+us: counselor
+tags: double-l, double
+
+word: fuelled
+syllables: fu·elled
+pos: verb
+definition: gave fuel to something, or made a feeling stronger
+example: His anger was fuelled by the unfair decision.
+tip: British doubles the l: fuel, fuelled.
+us: fueled
+tags: double-l, double
+
+word: marvellous
+syllables: mar·vel·lous
+pos: adjective
+definition: extremely good
+example: We had a marvellous time at the seaside.
+tip: Marvel + -lous: marvellous, double l.
+us: marvelous
+tags: double-l, double
+
+word: traveller
+syllables: trav·el·ler
+pos: noun
+definition: someone on a journey, or who often goes on journeys
+example: The guidebook has useful tips for every traveller.
+tip: British doubles the l: travel, traveller.
+us: traveler
+tags: double-l, double
+
+word: instil
+syllables: in·stil
+pos: verb
+definition: to make someone slowly feel or believe something
+example: Good teachers instil confidence in their students.
+tip: Instil has one l in British English.
+us: instill
+tags: double-l
+
+word: enrolment
+syllables: en·rol·ment
+pos: noun
+definition: the act of joining a course or school, or the number who join
+example: Enrolment for the course closes on Friday.
+tip: Enrol + -ment: enrolment, one l.
+us: enrollment
+tags: double-l
+
+word: fulfilment
+syllables: ful·fil·ment
+pos: noun
+definition: the feeling of being happy because you have achieved something
+example: She finds great fulfilment in her work as a nurse.
+tip: Fulfil + -ment: fulfilment, one l in each half.
+us: fulfillment
+tags: double-l

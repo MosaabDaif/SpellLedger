@@ -1,0 +1,94 @@
+pack: noun-verb
+title: Nouns with c, verbs with s
+rule: In British English the noun has a c and the verb an s: a practice, to practise; a licence, to license; advice, advise; a device, to devise. Defence, offence and pretence end in -ce.
+
+word: practice
+syllables: prac·tice
+pos: noun
+definition: doing something regularly to get better at it; also a doctor's or lawyer's business
+example: Piano practice takes up most of her evenings.
+tip: Noun with c (like advice): practice.
+tags: noun-verb
+
+word: practise
+syllables: prac·tise
+pos: verb
+definition: to do something regularly to get better at it
+example: You need to practise the song every day.
+tip: Verb with s (like advise): practise.
+tags: noun-verb
+
+word: licence
+syllables: li·cence
+pos: noun
+definition: an official document that gives you permission to do something
+example: You need a licence to drive a car.
+tip: Noun with c: a driving licence.
+tags: noun-verb
+
+word: license
+syllables: li·cense
+pos: verb
+definition: to give official permission for something
+example: The council will license the new café to sell alcohol.
+tip: Verb with s: to license.
+tags: noun-verb
+
+word: defence
+syllables: de·fence
+pos: noun
+definition: protection against attack, or the players who try to stop goals
+example: The castle walls were the town's main defence.
+tip: British -ce: defence, offence, pretence.
+us: defense
+tags: noun-verb
+
+word: offence
+syllables: of·fence
+pos: noun
+definition: a crime, or a feeling of being upset by something someone said
+example: Driving without insurance is an offence.
+tip: British -ce: offence, like defence.
+us: offense
+tags: noun-verb, double
+
+word: advice
+syllables: ad·vice
+pos: noun
+definition: an opinion about what someone should do
+example: My grandmother always gives good advice.
+tip: Noun with c (sounds like ice): advice.
+tags: noun-verb
+
+word: advise
+syllables: ad·vise
+pos: verb
+definition: to tell someone what you think they should do
+example: I would advise you to book early.
+tip: Verb with s (sounds like eyes): advise.
+tags: noun-verb
+
+word: device
+syllables: de·vice
+pos: noun
+definition: a tool or machine made for a particular purpose
+example: The phone is a clever little device.
+tip: Noun with c: a device.
+tags: noun-verb
+
+word: devise
+syllables: de·vise
+pos: verb
+definition: to invent a plan or a way of doing something
+example: We need to devise a better system for the queue.
+tip: Verb with s: to devise.
+tags: noun-verb
+
+word: pretence
+syllables: pre·tence
+pos: noun
+definition: behaviour that is meant to make people believe something false
+example: She made no pretence of liking the food.
+tip: British -ce: pretence, like defence.
+us: pretense
+tags: noun-verb

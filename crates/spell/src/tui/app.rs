@@ -9,7 +9,9 @@
 //! 2. the prompt or the help page, when one is open;
 //! 3. the answer box's [`Editor`], which gets every key the keymap doesn't claim.
 //!
-//! M1 has no practice yet: the answer box is real, but there's nothing to answer.
+//! Practice screens without a box (Study before covering, the result, the summary)
+//! take NORMAL keys from the `Card` context instead of the editor. The practice flow
+//! itself is in `app/flow.rs`.
 
 use std::time::{Duration, Instant};
 
@@ -19,17 +21,19 @@ use jiff::tz::TimeZone;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use spell_core::day::Calendar;
 use spell_core::db::Ledger;
 use spell_core::options::Options;
 use spell_core::paths::Paths;
+use spell_core::practice::Selection;
 use spell_core::status::{StatusCounts, status_counts};
 
 use super::commands::{self, Command};
 use super::help::{HelpDoc, HelpView, SearchResult};
 use super::keys::{self, Action, Context, Key, Keymap, Lookup};
 use super::mode::{CursorShape, Mode};
+use super::practice::{Practice, Screen};
 use super::prompt::{History, Prompt, PromptKind};
 use super::statusline::{self, Status};
 use super::theme::Theme;
@@ -89,6 +93,9 @@ pub struct App {
     pending_typed: usize,
     last_search: Option<String>,
     counts: StatusCounts,
+    practice: Practice,
+    /// `K`'s entry, drawn over the card. Any key closes it.
+    popup: Option<Vec<Line<'static>>>,
     quit: bool,
 }
 
@@ -117,9 +124,13 @@ impl App {
             pending_typed: 0,
             last_search: None,
             counts: StatusCounts::default(),
+            practice: Practice::new(Selection::Daily),
+            popup: None,
             quit: false,
         };
         app.load_mappings();
+        // `spell` opens straight into practice, on the first card.
+        app.start_practice(Selection::Daily);
         app.refresh_counts();
         // Config problems first, then a ledger error from refresh_counts, then the hint.
         app.message = config_message(&app.config).or(app.message.take());
@@ -159,9 +170,10 @@ impl App {
     /// The mode the statusline shows.
     pub fn mode(&self) -> Mode {
         match (&self.prompt, &self.help) {
-            (Some(p), _) if p.kind == PromptKind::Command => Mode::Command,
-            (Some(_), _) => Mode::Search,
+            (Some(p), _) if p.kind == PromptKind::Search => Mode::Search,
+            (Some(_), _) => Mode::Command,
             (None, Some(_)) => Mode::Normal,
+            (None, None) if !self.practice.has_box() => Mode::Normal,
             (None, None) => match self.editor.mode() {
                 EditMode::Normal => Mode::Normal,
                 EditMode::Insert => Mode::Insert,
@@ -173,7 +185,7 @@ impl App {
     /// The cursor shape for the current mode, or `None` when no cursor is shown.
     pub fn cursor_shape(&self) -> Option<CursorShape> {
         match self.mode() {
-            Mode::Normal if self.help.is_some() => None,
+            Mode::Normal if self.help.is_some() || !self.practice.has_box() => None,
             // `r` waiting for its letter looks like REPLACE, as in vim.
             Mode::Normal if self.editor.awaiting_replacement() => Some(CursorShape::Underline),
             mode => Some(mode.cursor_shape()),
@@ -230,10 +242,16 @@ impl App {
         if let Lookup::Found(action) = self.keymap.lookup(Context::Everywhere, &[key], leader) {
             return self.run(action);
         }
+        // K's entry closes on any key, which does nothing else.
+        if self.popup.take().is_some() {
+            return;
+        }
         if self.prompt.is_some() {
             self.prompt_key(key);
         } else if self.help.is_some() {
             self.normal_key(key, Context::Help, now);
+        } else if !self.practice.has_box() {
+            self.normal_key(key, Context::Card, now);
         } else if self.editor.mode() == EditMode::Normal {
             self.normal_key(key, Context::Answer, now);
         } else {
@@ -248,7 +266,11 @@ impl App {
             return;
         }
         self.pending_since = None;
-        if self.prompt.is_none() && self.help.is_none() && self.editor.mode() != EditMode::Normal {
+        if self.prompt.is_none()
+            && self.help.is_none()
+            && self.practice.has_box()
+            && self.editor.mode() != EditMode::Normal
+        {
             // Typing: the keys are already in the box.
             self.pending.clear();
             self.pending_typed = 0;
@@ -273,6 +295,8 @@ impl App {
     fn normal_context(&self) -> Context {
         if self.help.is_some() {
             Context::Help
+        } else if !self.practice.has_box() {
+            Context::Card
         } else {
             Context::Answer
         }
@@ -386,7 +410,10 @@ impl App {
     /// Does what a key is bound to.
     fn run(&mut self, action: Action) {
         match action {
-            Action::Submit => self.submit(),
+            Action::Submit => self.go_on(),
+            // `n` never covers a Study word: letters typed at it would land in the box.
+            Action::Next if matches!(self.practice.screen, Screen::Look(_)) => {}
+            Action::Next => self.go_on(),
             // Esc (and Ctrl-[) always end in NORMAL, wherever they're pressed.
             Action::Normal => {
                 self.prompt = None;
@@ -407,6 +434,7 @@ impl App {
                 match prompt.kind {
                     PromptKind::Command => self.execute(&text),
                     PromptKind::Search => self.search(text.clone()),
+                    PromptKind::Mnemonic => return self.save_mnemonic(&text),
                 }
                 // After running it, so a failed save isn't hidden by the command's message.
                 self.remember(prompt.kind, &text);
@@ -443,10 +471,17 @@ impl App {
             Action::Bottom => self.scroll_help(HelpView::scroll_to_bottom),
             Action::SearchNext => self.search_again(true),
             Action::SearchPrev => self.search_again(false),
-            Action::Hint => self.info("Hints arrive with practice in M2"),
-            Action::Define => self.info("Definitions arrive with practice in M2"),
+            Action::Hint => self.hint(),
+            Action::Define => self.define(),
             Action::SayWord | Action::SaySentence => self.info("No text-to-speech set up yet"),
-            Action::Quit => self.quit = true,
+            Action::RateAgain => self.rate(1),
+            Action::RateHard => self.rate(2),
+            Action::RateGood => self.rate(3),
+            Action::RateEasy => self.rate(4),
+            Action::Mnemonic => self.edit_mnemonic(),
+            Action::Suspend => self.suspend(None),
+            Action::Undo => self.suspend(Some(false)),
+            Action::Quit => self.quit_app(),
         }
     }
 
@@ -481,11 +516,14 @@ impl App {
         }
     }
 
-    /// M1 has nothing to check answers against yet.
-    fn submit(&mut self) {
-        if !self.editor.is_empty() {
-            self.info("Answers are checked from M2 on");
-        }
+    /// Quits: the session's end is recorded; every answer is already saved.
+    fn quit_app(&mut self) {
+        self.end_session();
+        self.quit = true;
+    }
+
+    fn calendar(&self) -> Calendar {
+        Calendar::new(self.tz.clone(), self.options.day_starts)
     }
 
     // The command line.
@@ -508,7 +546,7 @@ impl App {
             // Nothing can be edited and saved yet, so :wq and :x just close too.
             Command::Quit | Command::WriteQuit | Command::Exit => {
                 if self.help.take().is_none() {
-                    self.quit = true;
+                    self.quit_app();
                 }
             }
             Command::Write => {
@@ -522,8 +560,8 @@ impl App {
             Command::Source => self.source(),
             #[cfg(debug_assertions)]
             Command::Panic => panic!(":panic: testing the terminal restore"),
-            Command::Practice
-            | Command::Add
+            Command::Practice => self.practice_command(parsed.args),
+            Command::Add
             | Command::Test
             | Command::Try
             | Command::Words
@@ -658,7 +696,7 @@ impl App {
         match status_counts(
             self.ledger.conn(),
             Timestamp::now(),
-            &Calendar::new(self.tz.clone(), self.options.day_starts),
+            &self.calendar(),
             self.options.new_per_day,
         ) {
             Ok(counts) => self.counts = counts,
@@ -692,7 +730,10 @@ impl App {
         let column = column(main);
         match &mut self.help {
             Some(help) => help.render(column, frame.buffer_mut(), &self.theme),
-            None => self.draw_answer(frame, column),
+            None => self.draw_practice(frame, column),
+        }
+        if let Some(popup) = &self.popup {
+            self.draw_popup(frame, column, popup);
         }
         statusline::render(&self.status(), &self.theme, status_row, frame.buffer_mut());
         self.draw_command_line(frame, command_row);
@@ -711,35 +752,69 @@ impl App {
         );
     }
 
-    fn draw_answer(&self, frame: &mut Frame, column: Rect) {
-        let note = Line::from(Span::styled(
-            "Practice arrives in M2. Try the vim keys on this box.",
-            self.theme.dim,
-        ));
+    fn draw_practice(&self, frame: &mut Frame, column: Rect) {
+        let view =
+            self.practice
+                .screen
+                .view(&self.theme, column.width as usize, column.height as usize);
+        let mut lines = view.lines;
         let text = self.editor.text();
-        let input = Line::from(vec![
-            "▏".into(),
-            Span::styled(text.clone(), self.theme.input),
-            "▏".into(),
-        ]);
-        let lines = vec![note, Line::default(), input];
-        frame.render_widget(Paragraph::new(lines).style(self.theme.text), column);
-        if self.prompt.is_none() {
+        if let Some(row) = view.box_row {
+            lines[row] = Line::from(vec![
+                "▏".into(),
+                Span::styled(text.clone(), self.theme.input),
+                "▏".into(),
+            ]);
+        }
+        // A long screen on a short terminal scrolls so the box stays in view.
+        let height = column.height as usize;
+        let scroll = view
+            .box_row
+            .map_or(0, |row| (row + 1).saturating_sub(height));
+        frame.render_widget(
+            Paragraph::new(lines)
+                .style(self.theme.text)
+                .scroll((scroll as u16, 0)),
+            column,
+        );
+        if let Some(row) = view.box_row
+            && self.prompt.is_none()
+            && self.popup.is_none()
+        {
             let before: String = text.chars().take(self.editor.cursor().col).collect();
             let x = column.x + 1 + Line::from(before).width() as u16;
-            frame.set_cursor_position((x.min(column.right().saturating_sub(1)), column.y + 2));
+            let y = column.y + (row - scroll) as u16;
+            frame.set_cursor_position((x.min(column.right().saturating_sub(1)), y));
         }
+    }
+
+    /// `K`'s entry, in a box over the card.
+    fn draw_popup(&self, frame: &mut Frame, column: Rect, lines: &[Line<'static>]) {
+        let height = (lines.len() as u16 + 2).min(column.height);
+        let area = Rect { height, ..column };
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(lines.to_vec())
+                .style(self.theme.text)
+                .wrap(Wrap { trim: true })
+                .block(
+                    Block::new()
+                        .borders(Borders::ALL)
+                        .title(" K · any key closes ")
+                        .style(self.theme.text),
+                ),
+            area,
+        );
     }
 
     fn draw_command_line(&self, frame: &mut Frame, row: Rect) {
         let (line, cursor) = match &self.prompt {
             Some(prompt) => {
-                let line: Vec<char> = std::iter::once(prompt.kind.lead())
-                    .chain(prompt.line.text().chars())
-                    .collect();
+                let lead = prompt.kind.lead();
+                let line: Vec<char> = lead.chars().chain(prompt.line.text().chars()).collect();
                 // The cursor's column counting the lead; one more cell for the cursor
                 // itself. Wider than the row: scroll the start off to the left.
-                let cursor = 1 + prompt.line.before_cursor().chars().count();
+                let cursor = lead.chars().count() + prompt.line.before_cursor().chars().count();
                 let skip = (cursor + 1).saturating_sub(row.width as usize);
                 let shown: String = line[skip.min(line.len())..].iter().collect();
                 (Line::from(shown), Some(row.x + (cursor - skip) as u16))
@@ -774,7 +849,7 @@ impl App {
     fn status(&self) -> Status {
         let (view, position) = match &self.help {
             Some(help) => ("help", Some(help.position())),
-            None => ("practice", None),
+            None => ("practice", Some(self.practice.session.position())),
         };
         // vim's showcmd: a pending mapping, or the editor command being typed.
         let pending = keys::display_sequence(&self.pending)
@@ -836,6 +911,8 @@ fn config_message(config: &Config) -> Option<Message> {
     }
     None
 }
+
+mod flow;
 
 #[cfg(test)]
 mod tests;
