@@ -33,8 +33,9 @@ this file disagree, the spec wins.
 - Nothing that edits text may touch the system clipboard (checked emails pass through
   the editor).
 - Every user-facing list (`:help`, commands, keys, options) is generated from the live
-  tables (`tui/commands.rs`, `tui/keys.rs`, `spell_core::options::OPTIONS`). Add to the
-  table; don't hand-write help.
+  tables (`tui/commands.rs`, `tui/keys.rs`, `editor/normal.rs`'s `NORMAL_KEYS` and
+  `INSERT_KEYS`, `spell_core::options::OPTIONS`). Add to the table; don't hand-write
+  help. A test feeds every editor table row through the editor.
 
 ## Dependencies
 

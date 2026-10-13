@@ -1,74 +1,15 @@
-//! Key bindings for every mode, as data. The app looks keys up here and `:help` lists
-//! this same table, so the help can't drift from what the keys really do.
+//! App key bindings for every context, as data: the default table plus mappings from
+//! `init.lua`. The app looks keys up here first, and `:help` lists this same table,
+//! so the help can't drift from what the keys really do.
 //!
-//! M0 has fixed bindings, and multi-key sequences (`gg`) only in NORMAL, without a timeout.
-//! M1 adds `<leader>`, `timeoutlen`, counts and mappings from `init.lua`.
+//! Editing keys (`x`, `dw`, `ciw` …) are not here: they belong to the answer box's
+//! editor ([`crate::editor`]), which gets every key this table doesn't claim, as in
+//! vim, where mappings come first and built-in commands get the rest.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 
-/// A key press with the modifiers we care about. Shift is folded into the character
-/// (`G`, not Shift-g), and Ctrl-[ is Esc, as in vim.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Key {
-    pub code: KeyCode,
-    pub ctrl: bool,
-}
-
-impl Key {
-    pub const fn plain(c: char) -> Key {
-        Key {
-            code: KeyCode::Char(c),
-            ctrl: false,
-        }
-    }
-
-    pub const fn ctrl(c: char) -> Key {
-        Key {
-            code: KeyCode::Char(c),
-            ctrl: true,
-        }
-    }
-
-    pub const fn code(code: KeyCode) -> Key {
-        Key { code, ctrl: false }
-    }
-
-    pub fn from_event(event: KeyEvent) -> Key {
-        let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
-        match event.code {
-            // Most terminals send Ctrl-[ as a plain Esc already; some report it as a char.
-            KeyCode::Char('[') if ctrl => Key::code(KeyCode::Esc),
-            code => Key { code, ctrl },
-        }
-    }
-
-    /// How the key is written in `:help` and in the pending-keys area.
-    pub fn display(self) -> String {
-        let name = match self.code {
-            KeyCode::Char(' ') => "Space".to_string(),
-            KeyCode::Char(c) => c.to_string(),
-            KeyCode::Esc => "Esc".into(),
-            KeyCode::Enter => "Enter".into(),
-            KeyCode::Backspace => "Backspace".into(),
-            KeyCode::Tab => "Tab".into(),
-            KeyCode::Up => "↑".into(),
-            KeyCode::Down => "↓".into(),
-            KeyCode::Left => "←".into(),
-            KeyCode::Right => "→".into(),
-            other => format!("{other:?}"),
-        };
-        if self.ctrl {
-            format!("Ctrl-{name}")
-        } else {
-            name
-        }
-    }
-}
-
-/// Writes a key sequence the way vim's showcmd does: `gg`, `Ctrl-d`.
-pub fn display_sequence(keys: &[Key]) -> String {
-    keys.iter().map(|k| k.display()).collect()
-}
+pub use crate::key::{Key, display_sequence};
+use crate::key::{Token, parse_keys};
 
 /// Where a binding applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,13 +47,19 @@ impl Context {
     }
 }
 
+/// Everything a key can be bound to. The names (see [`Action::name`]) are what
+/// `s.keymap.set(mode, lhs, action)` takes in `init.lua`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    Insert,
-    Append,
-    InsertAtStart,
-    AppendAtEnd,
-    Replace,
+    Submit,
+    Normal,
+    CommandLine,
+    Help,
+    Hint,
+    Define,
+    SayWord,
+    SaySentence,
+    Run,
     Left,
     Right,
     LineStart,
@@ -120,11 +67,10 @@ pub enum Action {
     Backspace,
     DeleteWord,
     DeleteToStart,
-    Submit,
-    Run,
-    Normal,
-    CommandLine,
-    Help,
+    Complete,
+    CompleteBack,
+    HistoryBack,
+    HistoryForward,
     Down,
     Up,
     HalfPageDown,
@@ -139,25 +85,109 @@ pub enum Action {
 }
 
 impl Action {
+    /// Every action, for looking names up.
+    const ALL: [Action; 31] = [
+        Action::Submit,
+        Action::Normal,
+        Action::CommandLine,
+        Action::Help,
+        Action::Hint,
+        Action::Define,
+        Action::SayWord,
+        Action::SaySentence,
+        Action::Run,
+        Action::Left,
+        Action::Right,
+        Action::LineStart,
+        Action::LineEnd,
+        Action::Backspace,
+        Action::DeleteWord,
+        Action::DeleteToStart,
+        Action::Complete,
+        Action::CompleteBack,
+        Action::HistoryBack,
+        Action::HistoryForward,
+        Action::Down,
+        Action::Up,
+        Action::HalfPageDown,
+        Action::HalfPageUp,
+        Action::Top,
+        Action::Bottom,
+        Action::Search,
+        Action::SearchNext,
+        Action::SearchPrev,
+        Action::Close,
+        Action::Quit,
+    ];
+
+    /// The name a mapping in `init.lua` uses.
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Submit => "submit",
+            Action::Normal => "normal",
+            Action::CommandLine => "command_line",
+            Action::Help => "help",
+            Action::Hint => "hint",
+            Action::Define => "define",
+            Action::SayWord => "say_word",
+            Action::SaySentence => "say_sentence",
+            Action::Run => "run",
+            Action::Left => "left",
+            Action::Right => "right",
+            Action::LineStart => "line_start",
+            Action::LineEnd => "line_end",
+            Action::Backspace => "backspace",
+            Action::DeleteWord => "delete_word",
+            Action::DeleteToStart => "delete_to_start",
+            Action::Complete => "complete",
+            Action::CompleteBack => "complete_back",
+            Action::HistoryBack => "history_back",
+            Action::HistoryForward => "history_forward",
+            Action::Down => "down",
+            Action::Up => "up",
+            Action::HalfPageDown => "half_page_down",
+            Action::HalfPageUp => "half_page_up",
+            Action::Top => "top",
+            Action::Bottom => "bottom",
+            Action::Search => "search",
+            Action::SearchNext => "search_next",
+            Action::SearchPrev => "search_prev",
+            Action::Close => "close",
+            Action::Quit => "quit",
+        }
+    }
+
+    /// Looks up an action by name. `<Esc>` names the "back to NORMAL" action, as in
+    /// `s.keymap.set("i", "jk", "<Esc>")`.
+    pub fn from_name(name: &str) -> Option<Action> {
+        if name.eq_ignore_ascii_case("<esc>") {
+            return Some(Action::Normal);
+        }
+        Action::ALL.into_iter().find(|a| a.name() == name)
+    }
+
     pub fn describe(self) -> &'static str {
         match self {
-            Action::Insert => "type before the cursor (INSERT)",
-            Action::Append => "type after the cursor",
-            Action::InsertAtStart => "type at the start",
-            Action::AppendAtEnd => "type at the end",
-            Action::Replace => "type over letters (REPLACE)",
+            Action::Submit => "check the answer",
+            Action::Normal => "back to NORMAL",
+            Action::CommandLine => "command line",
+            Action::Help => "this help",
+            Action::Hint => "hint: the next letter (from M2)",
+            Action::Define => "the definition (from M2)",
+            Action::SayWord => "say the word aloud (from M7)",
+            Action::SaySentence => "say the sentence aloud (from M7)",
+            Action::Run => "run the command or search",
             Action::Left => "cursor left",
             Action::Right => "cursor right",
             Action::LineStart => "cursor to the start",
             Action::LineEnd => "cursor to the end",
-            Action::Backspace => "delete the character before the cursor",
+            Action::Backspace => "delete before the cursor; on an empty line, leave it",
             Action::DeleteWord => "delete the word before the cursor",
             Action::DeleteToStart => "delete everything before the cursor",
-            Action::Submit => "check the answer",
-            Action::Run => "run the command or search",
-            Action::Normal => "back to NORMAL",
-            Action::CommandLine => "command line",
-            Action::Help => "this help",
+            Action::Complete => "complete a command, option, topic or path",
+            Action::CompleteBack => "previous completion",
+            Action::HistoryBack => "older command (matching what's typed)",
+            Action::HistoryForward => "newer command",
             Action::Down => "scroll down",
             Action::Up => "scroll up",
             Action::HalfPageDown => "half a page down",
@@ -175,14 +205,20 @@ impl Action {
 
 pub struct Binding {
     pub context: Context,
-    pub keys: Vec<Key>,
+    pub keys: Vec<Token>,
     pub action: Action,
+    /// From `init.lua` rather than the defaults.
+    pub user: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum Lookup {
     Found(Action),
-    /// The keys so far start a longer binding: wait for more.
-    Pending,
+    /// The keys so far start a longer binding: wait for more, up to `timeoutlen`.
+    /// `exact` is what to run if the wait times out (`g` when both `g` and `gg` exist).
+    Pending {
+        exact: Option<Action>,
+    },
     NotFound,
 }
 
@@ -193,7 +229,7 @@ pub struct Keymap {
 impl Default for Keymap {
     fn default() -> Self {
         use Action::*;
-        use KeyCode::{Backspace as Bs, Down as DownKey, End, Enter, Esc, Home, Up as UpKey};
+        use KeyCode::{BackTab, Backspace as Bs, Down as DownKey, End, Enter, Esc, Home, Tab};
         let (typing, answer, prompt, help, everywhere) = (
             Context::Typing,
             Context::Answer,
@@ -201,41 +237,28 @@ impl Default for Keymap {
             Context::Help,
             Context::Everywhere,
         );
-        let one = |c| vec![Key::plain(c)];
-        let code = |c| vec![Key::code(c)];
-        let ctrl = |c| vec![Key::ctrl(c)];
-        // Ctrl-h is Backspace on terminals that send ^H for it, as in vim.
-        let table: Vec<(Context, Vec<Key>, Action)> = vec![
+        let k = |key: Key| vec![Token::Key(key)];
+        let one = |c| k(Key::plain(c));
+        let code = |c| k(Key::code(c));
+        let ctrl = |c| k(Key::ctrl(c));
+        let leader = |c| vec![Token::Leader, Token::Key(Key::plain(c))];
+        let table: Vec<(Context, Vec<Token>, Action)> = vec![
             (typing, code(Enter), Submit),
             (typing, code(Esc), Normal),
-            (typing, code(Bs), Backspace),
-            (typing, ctrl('h'), Backspace),
-            (typing, ctrl('w'), DeleteWord),
-            (typing, ctrl('u'), DeleteToStart),
-            (typing, code(KeyCode::Left), Left),
-            (typing, code(KeyCode::Right), Right),
-            (typing, code(Home), LineStart),
-            (typing, code(End), LineEnd),
             // No answer contains ':', so it opens the command line even while typing:
             // the first-run hint says ":help", and someone new to vim types just that.
             (typing, one(':'), CommandLine),
             (answer, code(Enter), Submit),
-            (answer, one('i'), Insert),
-            (answer, one('a'), Append),
-            (answer, one('I'), InsertAtStart),
-            (answer, one('A'), AppendAtEnd),
-            (answer, one('R'), Replace),
-            (answer, one('h'), Left),
-            (answer, code(KeyCode::Left), Left),
-            (answer, one('l'), Right),
-            (answer, code(KeyCode::Right), Right),
-            (answer, one('0'), LineStart),
-            (answer, one('$'), LineEnd),
             (answer, one(':'), CommandLine),
             (answer, one('?'), Help),
+            (answer, one('K'), Define),
+            (answer, leader('h'), Hint),
+            (answer, leader('l'), SayWord),
+            (answer, leader('s'), SaySentence),
             (prompt, code(Enter), Run),
             (prompt, code(Esc), Normal),
             (prompt, code(Bs), Backspace),
+            // Ctrl-h is Backspace on terminals that send ^H for it, as in vim.
             (prompt, ctrl('h'), Backspace),
             (prompt, ctrl('w'), DeleteWord),
             (prompt, ctrl('u'), DeleteToStart),
@@ -243,13 +266,17 @@ impl Default for Keymap {
             (prompt, code(KeyCode::Right), Right),
             (prompt, code(Home), LineStart),
             (prompt, code(End), LineEnd),
+            (prompt, code(Tab), Complete),
+            (prompt, code(BackTab), CompleteBack),
+            (prompt, code(KeyCode::Up), HistoryBack),
+            (prompt, code(DownKey), HistoryForward),
             (help, one('j'), Down),
             (help, code(DownKey), Down),
             (help, one('k'), Up),
-            (help, code(UpKey), Up),
+            (help, code(KeyCode::Up), Up),
             (help, ctrl('d'), HalfPageDown),
             (help, ctrl('u'), HalfPageUp),
-            (help, vec![Key::plain('g'), Key::plain('g')], Top),
+            (help, vec![Token::Key(Key::plain('g')); 2], Top),
             (help, one('G'), Bottom),
             (help, one('/'), Search),
             (help, one('n'), SearchNext),
@@ -267,6 +294,7 @@ impl Default for Keymap {
                     context,
                     keys,
                     action,
+                    user: false,
                 })
                 .collect(),
         }
@@ -274,20 +302,78 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    pub fn lookup(&self, context: Context, keys: &[Key]) -> Lookup {
-        let mut pending = false;
-        for b in self.bindings.iter().filter(|b| b.context == context) {
-            if b.keys == keys {
-                return Lookup::Found(b.action);
-            }
-            if b.keys.len() > keys.len() && b.keys.starts_with(keys) {
-                pending = true;
+    /// The defaults plus mappings from `init.lua`. Returns a problem for each mapping
+    /// that can't be used (it's skipped, as an invalid option is).
+    pub fn with_mappings(mappings: &[crate::config::Mapping]) -> (Keymap, Vec<String>) {
+        let mut map = Keymap::default();
+        let mut problems = Vec::new();
+        for m in mappings {
+            if let Err(problem) = map.add(&m.mode, &m.lhs, &m.rhs) {
+                problems.push(format!("keymap.set({:?}, {:?}): {problem}", m.mode, m.lhs));
             }
         }
-        if pending {
-            Lookup::Pending
-        } else {
-            Lookup::NotFound
+        (map, problems)
+    }
+
+    /// Adds one mapping: `mode` is "n" or "i", `lhs` vim key notation, `rhs` an
+    /// action name. A mapping wins over a default binding of the same keys.
+    pub fn add(&mut self, mode: &str, lhs: &str, rhs: &str) -> Result<(), String> {
+        let keys = parse_keys(lhs).map_err(|e| e.to_string())?;
+        let action = Action::from_name(rhs)
+            .ok_or_else(|| format!("unknown action: {rhs} (see :help keys)"))?;
+        let candidates: &[Context] = match mode {
+            "i" => &[Context::Typing],
+            "n" => &[Context::Answer, Context::Help],
+            other => return Err(format!("mode must be \"n\" or \"i\", not {other:?}")),
+        };
+        // A mapping applies wherever its action makes sense in that mode.
+        let contexts: Vec<Context> = candidates
+            .iter()
+            .copied()
+            .filter(|&c| self.offers(c, action))
+            .collect();
+        if contexts.is_empty() {
+            return Err(format!("{rhs} can't be used in mode {mode:?}"));
+        }
+        for context in contexts {
+            // User mappings go first, so they win over defaults.
+            self.bindings.insert(
+                0,
+                Binding {
+                    context,
+                    keys: keys.clone(),
+                    action,
+                    user: true,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether `action` belongs in `context`: some default binding there uses it.
+    fn offers(&self, context: Context, action: Action) -> bool {
+        self.bindings
+            .iter()
+            .any(|b| !b.user && b.context == context && b.action == action)
+    }
+
+    /// Looks up the keys typed so far in `context`, with `<leader>` standing for
+    /// `leader`.
+    pub fn lookup(&self, context: Context, keys: &[Key], leader: char) -> Lookup {
+        let mut exact = None;
+        let mut longer = false;
+        for b in self.bindings.iter().filter(|b| b.context == context) {
+            let resolved: Vec<Key> = b.keys.iter().map(|t| t.resolve(leader)).collect();
+            if resolved == keys {
+                exact.get_or_insert(b.action);
+            } else if resolved.len() > keys.len() && resolved.starts_with(keys) {
+                longer = true;
+            }
+        }
+        match (exact, longer) {
+            (Some(action), false) => Lookup::Found(action),
+            (exact, true) => Lookup::Pending { exact },
+            (None, false) => Lookup::NotFound,
         }
     }
 
@@ -295,9 +381,10 @@ impl Keymap {
     pub fn help_rows(&self, context: Context) -> Vec<(String, &'static str)> {
         let mut rows: Vec<(Action, Vec<String>)> = Vec::new();
         for b in self.bindings.iter().filter(|b| b.context == context) {
-            let keys = display_sequence(&b.keys);
+            let keys: String = b.keys.iter().map(|t| t.display()).collect();
             match rows.iter_mut().find(|(a, _)| *a == b.action) {
-                Some((_, all)) => all.push(keys),
+                Some((_, all)) if !all.contains(&keys) => all.push(keys),
+                Some(_) => {}
                 None => rows.push((b.action, vec![keys])),
             }
         }
@@ -310,43 +397,141 @@ impl Keymap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Mapping;
+
+    const SPACE: char = ' ';
+
+    fn keys(notation: &str) -> Vec<Key> {
+        parse_keys(notation)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.resolve(SPACE))
+            .collect()
+    }
 
     #[test]
     fn single_keys_are_found_per_context() {
         let map = Keymap::default();
-        assert!(matches!(
-            map.lookup(Context::Answer, &[Key::plain('i')]),
-            Lookup::Found(Action::Insert)
-        ));
-        assert!(matches!(
-            map.lookup(Context::Help, &[Key::plain('i')]),
+        assert_eq!(
+            map.lookup(Context::Answer, &keys("?"), SPACE),
+            Lookup::Found(Action::Help)
+        );
+        assert_eq!(
+            map.lookup(Context::Help, &keys("?"), SPACE),
             Lookup::NotFound
-        ));
+        );
+        assert_eq!(
+            map.lookup(Context::Answer, &keys("x"), SPACE),
+            Lookup::NotFound,
+            "editing keys belong to the editor"
+        );
     }
 
     #[test]
     fn gg_waits_for_the_second_g() {
         let map = Keymap::default();
-        let g = Key::plain('g');
-        assert!(matches!(map.lookup(Context::Help, &[g]), Lookup::Pending));
-        assert!(matches!(
-            map.lookup(Context::Help, &[g, g]),
+        assert_eq!(
+            map.lookup(Context::Help, &keys("g"), SPACE),
+            Lookup::Pending { exact: None }
+        );
+        assert_eq!(
+            map.lookup(Context::Help, &keys("gg"), SPACE),
             Lookup::Found(Action::Top)
-        ));
-        assert!(matches!(
-            map.lookup(Context::Help, &[g, Key::plain('x')]),
+        );
+        assert_eq!(
+            map.lookup(Context::Help, &keys("gx"), SPACE),
             Lookup::NotFound
-        ));
+        );
     }
 
     #[test]
-    fn shift_is_folded_and_ctrl_bracket_is_esc() {
-        let shifted = KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT);
-        assert_eq!(Key::from_event(shifted), Key::plain('G'));
-        let ctrl_bracket = KeyEvent::new(KeyCode::Char('['), KeyModifiers::CONTROL);
-        assert_eq!(Key::from_event(ctrl_bracket), Key::code(KeyCode::Esc));
-        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
-        assert_eq!(Key::from_event(ctrl_d), Key::ctrl('d'));
+    fn leader_follows_the_option() {
+        let map = Keymap::default();
+        assert_eq!(
+            map.lookup(Context::Answer, &keys("<Space>h"), SPACE),
+            Lookup::Found(Action::Hint)
+        );
+        assert_eq!(
+            map.lookup(Context::Answer, &keys(",h"), ','),
+            Lookup::Found(Action::Hint)
+        );
+        assert_eq!(
+            map.lookup(Context::Answer, &keys("<Space>h"), ','),
+            Lookup::NotFound
+        );
+    }
+
+    #[test]
+    fn the_spec_mappings_load() {
+        let (map, problems) = Keymap::with_mappings(&[
+            Mapping {
+                mode: "i".into(),
+                lhs: "jk".into(),
+                rhs: "<Esc>".into(),
+            },
+            Mapping {
+                mode: "n".into(),
+                lhs: "<leader>h".into(),
+                rhs: "hint".into(),
+            },
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            map.lookup(Context::Typing, &keys("j"), SPACE),
+            Lookup::Pending { exact: None }
+        );
+        assert_eq!(
+            map.lookup(Context::Typing, &keys("jk"), SPACE),
+            Lookup::Found(Action::Normal)
+        );
+    }
+
+    #[test]
+    fn a_mapping_wins_and_can_shadow_a_prefix() {
+        let mut map = Keymap::default();
+        map.add("n", "g", "bottom").unwrap();
+        assert_eq!(
+            map.lookup(Context::Help, &keys("g"), SPACE),
+            Lookup::Pending {
+                exact: Some(Action::Bottom)
+            },
+            "g alone runs after the timeout; gg is still there"
+        );
+        map.add("n", "?", "command_line").unwrap();
+        assert_eq!(
+            map.lookup(Context::Answer, &keys("?"), SPACE),
+            Lookup::Found(Action::CommandLine)
+        );
+    }
+
+    #[test]
+    fn bad_mappings_are_reported() {
+        let mut map = Keymap::default();
+        assert_eq!(
+            map.add("n", "x", "fly").unwrap_err(),
+            "unknown action: fly (see :help keys)"
+        );
+        assert_eq!(
+            map.add("v", "x", "help").unwrap_err(),
+            "mode must be \"n\" or \"i\", not \"v\""
+        );
+        assert_eq!(
+            map.add("i", "jj", "hint").unwrap_err(),
+            "hint can't be used in mode \"i\""
+        );
+        assert!(
+            map.add("n", "<Esc", "help")
+                .unwrap_err()
+                .contains("no closing >")
+        );
+    }
+
+    #[test]
+    fn every_action_name_round_trips() {
+        for action in Action::ALL {
+            assert_eq!(Action::from_name(action.name()), Some(action));
+        }
+        assert_eq!(Action::from_name("<ESC>"), Some(Action::Normal));
     }
 
     #[test]
@@ -356,23 +541,7 @@ mod tests {
         assert_eq!(rows[0], ("j ↓".to_string(), "scroll down"));
         assert!(rows.contains(&("gg".to_string(), "go to the top")));
         assert!(rows.contains(&("q".to_string(), "close")));
-        assert!(rows.contains(&("Esc".to_string(), "back to NORMAL")));
-    }
-
-    #[test]
-    fn typing_keys_are_in_the_table() {
-        let map = Keymap::default();
-        for (key, action) in [
-            (Key::code(KeyCode::Enter), Action::Submit),
-            (Key::ctrl('h'), Action::Backspace),
-            (Key::ctrl('w'), Action::DeleteWord),
-            (Key::plain(':'), Action::CommandLine),
-        ] {
-            assert!(matches!(map.lookup(Context::Typing, &[key]), Lookup::Found(a) if a == action));
-        }
-        assert!(matches!(
-            map.lookup(Context::Typing, &[Key::plain('x')]),
-            Lookup::NotFound
-        ));
+        let answer = map.help_rows(Context::Answer);
+        assert!(answer.contains(&("<leader>h".to_string(), "hint: the next letter (from M2)")));
     }
 }

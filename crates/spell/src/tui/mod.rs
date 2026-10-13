@@ -6,9 +6,14 @@ mod help;
 mod keys;
 mod line;
 mod mode;
+mod prompt;
 mod statusline;
 mod terminal;
 mod theme;
+
+use std::time::Instant;
+
+use crossterm::event;
 
 pub use app::App;
 pub use theme::no_color_from_env;
@@ -27,7 +32,18 @@ pub fn run(mut app: App) -> anyhow::Result<()> {
             terminal::set_cursor_shape(&mut term, new)?;
             shape = wanted;
         }
-        app.handle_event(crossterm::event::read()?);
+        // While keys of a mapping are pending, wait only until `timeoutlen` runs out.
+        match app.deadline() {
+            Some(deadline) => {
+                let wait = deadline.saturating_duration_since(Instant::now());
+                if event::poll(wait)? {
+                    app.handle_event(event::read()?);
+                } else {
+                    app.tick(Instant::now());
+                }
+            }
+            None => app.handle_event(event::read()?),
+        }
         if app.should_quit() {
             return Ok(());
         }

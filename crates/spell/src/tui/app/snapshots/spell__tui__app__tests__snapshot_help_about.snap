@@ -1,9 +1,8 @@
 ---
-source: crates/spell/src/tui/app.rs
+source: crates/spell/src/tui/app/tests.rs
 expression: "screen(&mut app, 80, 24)"
 ---
 "                                                                                "
-"                          "piper" and "espeak-ng"                               "
 "      timeoutlen = 1000   how long to wait for the next key of a mapping;       "
 "                          milliseconds from 0 to 10000                          "
 "      day_starts = 4      the hour a new day starts, so a late session          "
@@ -16,6 +15,7 @@ expression: "screen(&mut app, 80, 24)"
 "    About                                                                       "
 "      Spell Ledger 0.1.0. Offline and private: nothing leaves this machine.     "
 "      ledger              /home/me/.local/share/spell-ledger/ledger.db          "
+"      history             /home/me/.local/state/spell-ledger/history            "
 "      config              /home/me/.config/spell-ledger/init.lua (none yet)     "
 "                                                                                "
 "      Dictionary data (imported from M3 on), with thanks:                       "
@@ -24,5 +24,5 @@ expression: "screen(&mut app, 80, 24)"
 "      Open English WordNet, © its contributors, CC BY 4.0,                      "
 "      https://en-word.net                                                       "
 "                                                                                "
-" NORMAL │ help 92/111 │ due 0 · new 0 │ ✗ 0 │ 0/7d                              "
+" NORMAL │ help 138/157 │ due 0 · new 0 │ ✗ 0 │ 0/7d                             "
 "                                                                                "

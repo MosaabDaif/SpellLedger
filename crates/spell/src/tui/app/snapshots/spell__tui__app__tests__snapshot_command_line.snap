@@ -1,9 +1,9 @@
 ---
-source: crates/spell/src/tui/app.rs
+source: crates/spell/src/tui/app/tests.rs
 expression: "screen(&mut app, 80, 24)"
 ---
 "                                                                                "
-"    Practice arrives in M2. This is a stand-in answer box.                      "
+"    Practice arrives in M2. Try the vim keys on this box.                       "
 "                                                                                "
 "    ▏▏                                                                          "
 "                                                                                "
@@ -24,5 +24,5 @@ expression: "screen(&mut app, 80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" NORMAL │ practice │ due 0 · new 0 │ ✗ 0 │ 0/7d                                 "
-"E: unknown command: foo                                                         "
+" COMMAND │ practice │ due 0 · new 0 │ ✗ 0 │ 0/7d                                "
+":set ses                                                                        "

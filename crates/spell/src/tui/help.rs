@@ -12,6 +12,10 @@ use super::commands::COMMANDS;
 use super::keys::{Context, Keymap};
 use super::theme::Theme;
 use crate::config::Config;
+use crate::editor::{INSERT_KEYS, NORMAL_KEYS};
+
+/// The help's sections, in order: `:help <section>` jumps to one.
+pub const SECTIONS: &[&str] = &["start", "commands", "keys", "options", "config", "about"];
 
 /// Width of the key column. Longer keys push their description to the next line.
 const KEY_WIDTH: usize = 22;
@@ -79,14 +83,18 @@ impl HelpDoc {
         for c in COMMANDS {
             doc.topic(c.name);
             let keys = if c.args.is_empty() {
-                format!(":{}", c.name)
+                format!(":{}", c.abbreviated())
             } else {
-                format!(":{} {}", c.name, c.args)
+                format!(":{} {}", c.abbreviated(), c.args)
             };
-            doc.lines.push(entry(&keys, c.summary));
+            let summary = match c.arrives {
+                Some(milestone) => format!("{} (from {milestone})", c.summary),
+                None => c.summary.to_string(),
+            };
+            doc.lines.push(entry(&keys, &summary));
         }
         doc.lines.push(HelpLine::Note(
-            "Any unique prefix works: :h is :help, :q is :quit.".into(),
+            "The part in brackets is optional: :se[t] is :se or :set. Tab completes.".into(),
         ));
         doc.lines.push(HelpLine::Blank);
 
@@ -97,9 +105,21 @@ impl HelpDoc {
             for (keys, desc) in keymap.help_rows(context) {
                 doc.lines.push(entry(&keys, desc));
             }
+            // The answer box's own editing keys come from the editor's tables.
+            let editing: &[(&str, &str)] = match context {
+                Context::Typing => INSERT_KEYS,
+                Context::Answer => NORMAL_KEYS,
+                _ => &[],
+            };
+            for (keys, desc) in editing {
+                doc.lines.push(entry(keys, desc));
+            }
         }
         doc.lines.extend([
-            HelpLine::Note("Ctrl-[ is Esc. While typing, letters go into the box.".into()),
+            HelpLine::Note(format!(
+                "<leader> is {}. Ctrl-[ is Esc.",
+                leader_name(options.leader)
+            )),
             HelpLine::Note("Esc slow in tmux? Put `set -sg escape-time 10` in tmux.conf.".into()),
             HelpLine::Blank,
         ]);
@@ -150,6 +170,7 @@ impl HelpDoc {
                 env!("CARGO_PKG_VERSION")
             )),
             entry("ledger", &paths.db_file.display().to_string()),
+            entry("history", &paths.history_file.display().to_string()),
             entry(
                 "config",
                 &if paths.config_file.exists() {
@@ -443,6 +464,15 @@ impl Row {
     }
 }
 
+/// How the leader key reads in help: Space, or the character itself.
+fn leader_name(leader: char) -> String {
+    if leader == ' ' {
+        "Space".into()
+    } else {
+        leader.to_string()
+    }
+}
+
 /// The first screen row of logical line `line` (0 if it has none).
 fn first_row_of(rows: &[Row], line: usize) -> usize {
     rows.iter().position(|row| row.line == line).unwrap_or(0)
@@ -491,6 +521,7 @@ mod tests {
         let paths = Paths {
             config_file: PathBuf::from("/home/me/.config/spell-ledger/init.lua"),
             db_file: PathBuf::from("/home/me/.local/share/spell-ledger/ledger.db"),
+            history_file: PathBuf::from("/nonexistent/history"),
         };
         HelpDoc::build(
             &Keymap::default(),
@@ -505,7 +536,11 @@ mod tests {
         let text: Vec<String> = doc().lines.iter().map(HelpLine::plain).collect();
         let all = text.join("\n");
         for c in COMMANDS {
-            assert!(all.contains(&format!(":{}", c.name)), "missing :{}", c.name);
+            assert!(
+                all.contains(&format!(":{}", c.abbreviated())),
+                "missing :{}",
+                c.name
+            );
         }
         for o in OPTIONS {
             assert!(
@@ -517,12 +552,20 @@ mod tests {
     }
 
     #[test]
+    fn every_section_is_a_topic() {
+        let d = doc();
+        for section in SECTIONS {
+            assert!(d.find_topic(section).is_some(), "{section}");
+        }
+    }
+
+    #[test]
     fn topics_resolve_by_name_and_prefix() {
         let d = doc();
         let about = d.find_topic("about").unwrap();
         assert_eq!(d.lines[about], HelpLine::Heading("About".into()));
         let set = d.find_topic("se").unwrap();
-        assert!(d.lines[set].plain().starts_with(":set"));
+        assert!(d.lines[set].plain().starts_with(":se[t]"));
         assert_eq!(d.find_topic("nonsense"), None);
     }
 

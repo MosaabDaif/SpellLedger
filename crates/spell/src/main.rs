@@ -1,6 +1,8 @@
 //! `spell`: Spell Ledger's TUI and command-line interface.
 
 mod config;
+mod editor;
+mod key;
 mod tui;
 
 use std::io::IsTerminal;

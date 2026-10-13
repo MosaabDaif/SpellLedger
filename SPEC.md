@@ -39,6 +39,7 @@ Principles. When in doubt, choose the smaller thing.
 - `ratatui` 0.30 + `crossterm` 0.29.
 - Vim editing is in-house: a small modal editor for the single-line answer and retype boxes (M1). Design its buffer and motions so they could grow to multi-line. Whether the writing editor (M4) grows from it or uses `edtui` 0.11.x (MIT) is decided at M4. Either way, wrap it in our own `Editor` type so it can be replaced.
   - Nothing that edits text may touch the system clipboard: checked emails pass through the editor.
+  - Yank, put and VISUAL arrive with the writing editor in M4. Put uses an internal register only, never the system clipboard.
   - If edtui comes back at M4: no default features (no clipboard, no syntax highlighting), filter the keys it can't handle (it panics on F-keys, Insert and Shift-Tab), and draw with our colours and the real terminal cursor, not its own.
 - `fsrs` (open-spaced-repetition/fsrs-rs, FSRS-6) for scheduling. Not `rs-fsrs`.
 - `rusqlite` (bundled) with `PRAGMA user_version` migrations.
@@ -105,7 +106,7 @@ Verify every attribute name with `nix eval --raw nixpkgs#<attr>.name` (`nix sear
 ### Answer box (single line)
 
 - Opens in INSERT. `Enter` submits from INSERT or NORMAL.
-- `Esc` switches to NORMAL so I can fix letters the vim way: `h l w b e 0 ^ $ f t ; ,`, `x r s ~`, `cw ciw dw D C`, `u Ctrl-r .`, `i a I A R`. Counts work (`3x`).
+- `Esc` switches to NORMAL so I can fix letters the vim way: `h l w b e W B E 0 ^ $ f t ; ,`, `x r s ~`, `cw ciw dw D C`, `u Ctrl-r .`, `i a I A R`. Counts work (`3x`).
 - INSERT keys: Backspace (and `Ctrl-h`), `Ctrl-w` (delete word), `Ctrl-u` (delete to start). Only letters, spaces, apostrophes and hyphens can be typed.
 - `:` opens the command line even in INSERT, because an answer never contains `:` (the first-run hint says `:help`). This holds in the single-line answer and retype boxes only, never in the writing editor.
 - Paste is ignored here (drop bracketed paste); it still works on the command line. No completion of any kind.
@@ -125,7 +126,7 @@ Verify every attribute name with `nix eval --raw nixpkgs#<attr>.name` (`nix sear
 
 ### Command line
 
-- Commands, with Tab completion and history with Up/Down:
+- Commands, with Tab completion and history with Up/Down. Command history is kept between sessions, like vim's: the last 200 commands in `$XDG_STATE_HOME/spell-ledger/history`. Commands only, never answers: `:try` lines aren't kept, because their word is my attempt.
   `:practice [pack|label]` `:add <word> [| sentence [| source]]` `:test new` `:try <word>` `:words` `:slips` `:draft [15m] [200w]` `:e <file>` `:w [path]` `:wq` `:x` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
 - Abbreviations are fixed, vim-style, and declared in the command table (`h[elp]`, `se[t]`, `pr[actice]`, `dr[aft]`, …), so they never change meaning when a milestone adds a command. An exact name always wins, and `:w`, `:wr` and `:write` always save. Commands not built yet say which milestone brings them.
 - Tab completes command names, option names, pack names and file paths. It never completes the word in `:add` or `:try`: that would spell it for me.
