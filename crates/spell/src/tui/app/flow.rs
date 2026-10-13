@@ -31,6 +31,7 @@ impl App {
         // Practice comes to the front: a list or word left open would hide it.
         self.words = None;
         self.word = None;
+        self.progress = None;
         self.help = None;
         let pack = match &selection {
             Selection::Pack(slug) => Some(slug.clone()),

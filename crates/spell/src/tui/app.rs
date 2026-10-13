@@ -34,6 +34,7 @@ use super::help::{HelpDoc, HelpView, SearchResult};
 use super::keys::{self, Action, Context, Key, Keymap, Lookup};
 use super::mode::{CursorShape, Mode};
 use super::practice::{Practice, Screen};
+use super::progress::ProgressView;
 use super::prompt::{History, Prompt, PromptKind};
 use super::statusline::{self, Status};
 use super::theme::Theme;
@@ -41,6 +42,7 @@ use super::words::WordsList;
 use crate::config::{self, Config};
 use crate::editor::{EditMode, Editor};
 use spell_core::lex::Lexicon;
+use spell_core::progress::Progress;
 use spell_core::words::Details;
 
 /// The smallest screen the layout is designed for.
@@ -104,6 +106,8 @@ pub struct App {
     words: Option<WordsList>,
     /// A word opened from the list (over the list).
     word: Option<Details>,
+    /// `:today`: the progress view and what it shows (over everything but help).
+    progress: Option<(ProgressView, Progress)>,
     /// `:add color`: waiting for y or n to save the British spelling instead.
     confirm: Option<PendingAdd>,
     /// `K`'s entry, drawn over the card. Any key closes it.
@@ -180,6 +184,7 @@ impl App {
             lexicon,
             words: None,
             word: None,
+            progress: None,
             confirm: None,
             popup: None,
             quit: false,
@@ -370,6 +375,8 @@ impl App {
     fn overlay(&self) -> Option<Context> {
         if self.help.is_some() {
             Some(Context::Help)
+        } else if self.progress.is_some() {
+            Some(Context::Progress)
         } else if self.word.is_some() {
             Some(Context::Word)
         } else if self.words.is_some() {
@@ -556,6 +563,8 @@ impl App {
                     prompt.history(&self.history, action == Action::HistoryBack);
                 }
             }
+            Action::Down if self.overlay() == Some(Context::Progress) => self.scroll_progress(1),
+            Action::Up if self.overlay() == Some(Context::Progress) => self.scroll_progress(-1),
             Action::Down => self.navigate(|h| h.scroll_by(1), |l| l.move_by(1)),
             Action::Up => self.navigate(|h| h.scroll_by(-1), |l| l.move_by(-1)),
             Action::HalfPageDown => {
@@ -579,6 +588,7 @@ impl App {
             Action::RateEasy => self.rate(4),
             Action::Mnemonic => self.edit_mnemonic(),
             Action::Syllables => self.edit_syllables(),
+            Action::SwitchSpan => self.switch_span(),
             Action::Suspend if self.overlay().is_some() => self.suspend_listed(None),
             Action::Undo if self.overlay().is_some() => self.suspend_listed(Some(false)),
             Action::Suspend => self.suspend(None),
@@ -643,6 +653,7 @@ impl App {
             Command::Quit | Command::WriteQuit | Command::Exit => {
                 // The view on top first: help, then a word, then the list.
                 if self.help.take().is_none()
+                    && self.progress.take().is_none()
                     && self.word.take().is_none()
                     && self.words.take().is_none()
                 {
@@ -663,6 +674,7 @@ impl App {
             Command::Practice => self.practice_command(parsed.args),
             Command::Add => self.add_command(parsed.args),
             Command::Words => self.open_words(),
+            Command::Today => self.open_progress(),
             Command::Test
             | Command::Try
             | Command::Slips
@@ -832,6 +844,21 @@ impl App {
 
         let column = column(main);
         let today = self.calendar().day_of(Timestamp::now());
+        if self.help.is_none()
+            && let Some((view, progress)) = &self.progress
+        {
+            let area = main.inner(ratatui::layout::Margin::new(1, 0));
+            super::progress::render(
+                view,
+                progress,
+                "Tab day/week · q close",
+                area,
+                frame.buffer_mut(),
+                &self.theme,
+            );
+            statusline::render(&self.status(), &self.theme, status_row, frame.buffer_mut());
+            return self.draw_command_line(frame, command_row);
+        }
         match (&mut self.help, &self.word, &mut self.words) {
             (Some(help), _, _) => help.render(column, frame.buffer_mut(), &self.theme),
             (None, Some(word), _) => {
@@ -959,6 +986,7 @@ impl App {
     fn status(&self) -> Status {
         let (view, position) = match (&self.help, &self.word, &self.words) {
             (Some(help), _, _) => ("help", Some(help.position())),
+            (None, _, _) if self.progress.is_some() => ("today", None),
             (None, Some(_), _) => ("word", None),
             (None, None, Some(list)) => ("words", Some(list.position())),
             (None, None, None) => ("practice", Some(self.practice.session.position())),
@@ -1025,6 +1053,7 @@ fn config_message(config: &Config) -> Option<Message> {
 }
 
 mod flow;
+mod progress_view;
 mod word_views;
 
 #[cfg(test)]

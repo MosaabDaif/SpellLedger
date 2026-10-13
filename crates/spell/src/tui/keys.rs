@@ -26,6 +26,8 @@ pub enum Context {
     List,
     /// One word, opened from the list.
     Word,
+    /// The progress view (`:today`).
+    Progress,
     /// The `:help` overlay.
     Help,
     /// Checked before every other context.
@@ -34,12 +36,13 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order `:help` lists them.
-    pub const ALL: [Context; 8] = [
+    pub const ALL: [Context; 9] = [
         Context::Typing,
         Context::Answer,
         Context::Card,
         Context::List,
         Context::Word,
+        Context::Progress,
         Context::Prompt,
         Context::Help,
         Context::Everywhere,
@@ -52,6 +55,7 @@ impl Context {
             Context::Card => "Study, result and summary screens (NORMAL, no box)",
             Context::List => "The :words list",
             Context::Word => "A word, opened from the list",
+            Context::Progress => "Progress (:today)",
             Context::Prompt => "Command line (:) and search (/)",
             Context::Help => "Help",
             Context::Everywhere => "Everywhere",
@@ -82,6 +86,7 @@ pub enum Action {
     Open,
     Add,
     Syllables,
+    SwitchSpan,
     Run,
     Left,
     Right,
@@ -109,7 +114,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, for looking names up.
-    const ALL: [Action; 42] = [
+    const ALL: [Action; 43] = [
         Action::Submit,
         Action::Normal,
         Action::CommandLine,
@@ -129,6 +134,7 @@ impl Action {
         Action::Open,
         Action::Add,
         Action::Syllables,
+        Action::SwitchSpan,
         Action::Run,
         Action::Left,
         Action::Right,
@@ -176,6 +182,7 @@ impl Action {
             Action::Open => "open",
             Action::Add => "add",
             Action::Syllables => "syllables",
+            Action::SwitchSpan => "switch_span",
             Action::Run => "run",
             Action::Left => "left",
             Action::Right => "right",
@@ -232,6 +239,7 @@ impl Action {
             Action::Open => "open the word",
             Action::Add => "capture a word (opens :add)",
             Action::Syllables => "write my own split into syllables (a captured word)",
+            Action::SwitchSpan => "today or this week",
             Action::Run => "run the command or search",
             Action::Left => "cursor left",
             Action::Right => "cursor right",
@@ -286,12 +294,13 @@ impl Default for Keymap {
     fn default() -> Self {
         use Action::*;
         use KeyCode::{BackTab, Backspace as Bs, Down as DownKey, End, Enter, Esc, Home, Tab};
-        let (typing, answer, card, list, word, prompt, help, everywhere) = (
+        let (typing, answer, card, list, word, progress, prompt, help, everywhere) = (
             Context::Typing,
             Context::Answer,
             Context::Card,
             Context::List,
             Context::Word,
+            Context::Progress,
             Context::Prompt,
             Context::Help,
             Context::Everywhere,
@@ -367,6 +376,15 @@ impl Default for Keymap {
             (word, one(':'), CommandLine),
             (word, one('?'), Help),
             (word, one('q'), Close),
+            (progress, code(Tab), SwitchSpan),
+            (progress, one('j'), Down),
+            (progress, code(DownKey), Down),
+            (progress, one('k'), Up),
+            (progress, code(KeyCode::Up), Up),
+            (progress, one(':'), CommandLine),
+            (progress, one('?'), Help),
+            (progress, one('q'), Close),
+            (progress, code(Esc), Close),
             (word, code(Esc), Close),
             (prompt, code(Enter), Run),
             (prompt, code(Esc), Normal),
@@ -441,6 +459,7 @@ impl Keymap {
                 Context::Card,
                 Context::List,
                 Context::Word,
+                Context::Progress,
                 Context::Help,
             ],
             other => return Err(format!("mode must be \"n\" or \"i\", not {other:?}")),

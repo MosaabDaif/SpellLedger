@@ -24,6 +24,7 @@ pub mod options;
 pub mod packs;
 pub mod paths;
 pub mod practice;
+pub mod progress;
 pub mod proof;
 pub mod scheduler;
 pub mod seed;

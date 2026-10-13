@@ -19,14 +19,18 @@ impl App {
     /// `:words`.
     pub(super) fn open_words(&mut self) {
         match words::list(self.ledger.conn()) {
-            Ok(rows) => self.words = Some(WordsList::new(rows)),
+            Ok(rows) => {
+                // The list comes to the front.
+                self.progress = None;
+                self.words = Some(WordsList::new(rows));
+            }
             Err(e) => self.error(format!("could not read the ledger: {e}")),
         }
     }
 
     /// q and Esc: close what's on top. In the list, Esc first clears a search.
     pub(super) fn close_view(&mut self) {
-        if self.help.take().is_some() {
+        if self.help.take().is_some() || self.progress.take().is_some() {
             return;
         }
         if self.word.take().is_some() {

@@ -34,6 +34,11 @@ pub struct Theme {
     /// Wrong or extra letters in the proof view (struck through as
     /// well, and marked in the row below, so colour is never the only sign).
     pub bad: Style,
+    /// The filled part of a meter towards a target (reviews done, new words started).
+    /// Never red: doing nothing yet isn't a mistake.
+    pub meter: Style,
+    /// Misspellings in the progress view: misses, ✗, the slips bars. The only red there.
+    pub miss: Style,
 }
 
 /// True when `NO_COLOR` is set to anything but the empty string (see no-color.org).
@@ -92,6 +97,8 @@ impl Theme {
             bad: Style::new()
                 .fg(Color::Red)
                 .add_modifier(Modifier::CROSSED_OUT),
+            meter: Style::new().fg(Color::Green),
+            miss: Style::new().fg(Color::Red),
         }
     }
 
@@ -126,6 +133,8 @@ impl Theme {
             search_match: Style::new().fg(YELLOW).add_modifier(Modifier::UNDERLINED),
             good: Style::new().fg(GREEN).add_modifier(Modifier::BOLD),
             bad: Style::new().fg(RED).add_modifier(Modifier::CROSSED_OUT),
+            meter: Style::new().fg(GREEN),
+            miss: Style::new().fg(RED),
         }
     }
 
@@ -149,6 +158,8 @@ impl Theme {
             search_match: Style::new().add_modifier(Modifier::UNDERLINED),
             good: Style::new().add_modifier(Modifier::BOLD),
             bad: Style::new().add_modifier(Modifier::CROSSED_OUT),
+            meter: Style::new().add_modifier(Modifier::BOLD),
+            miss: Style::new().add_modifier(Modifier::BOLD),
         }
     }
 }
@@ -157,7 +168,7 @@ impl Theme {
 mod tests {
     use super::*;
 
-    fn all(t: &Theme) -> [Style; 15] {
+    fn all(t: &Theme) -> [Style; 17] {
         [
             t.text,
             t.dim,
@@ -174,6 +185,8 @@ mod tests {
             t.search_match,
             t.good,
             t.bad,
+            t.meter,
+            t.miss,
         ]
     }
 

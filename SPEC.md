@@ -127,7 +127,7 @@ Verify every attribute name with `nix eval --raw nixpkgs#<attr>.name` (`nix sear
 ### Command line
 
 - Commands, with Tab completion and history with Up/Down. Command history is kept between sessions, like vim's: the last 200 commands in `$XDG_STATE_HOME/spell-ledger/history`. Commands only, never answers: `:try` lines aren't kept, because their word is my attempt.
-  `:practice [pack|new]` `:add <word> [| sentence [| source]]` `:try <word>` `:words` `:slips` `:draft [15m] [200w]` `:e <file>` `:w [path]` `:wq` `:x` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
+  `:practice [pack|new]` `:add <word> [| sentence [| source]]` `:try <word>` `:words` `:today` `:slips` `:draft [15m] [200w]` `:e <file>` `:w [path]` `:wq` `:x` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
 - Abbreviations are fixed, vim-style, and declared in the command table (`h[elp]`, `se[t]`, `pr[actice]`, `dr[aft]`, …), so they never change meaning when a milestone adds a command. An exact name always wins, and `:w`, `:wr` and `:write` always save. Commands not built yet say which milestone brings them.
 - Tab completes command names, option names, pack names and file paths. It never completes the word in `:add` or `:try`: that would spell it for me.
 - `:help` (and `?` in NORMAL) opens a scrollable overlay generated from the live keymap and command table, so it never goes out of date.
@@ -240,12 +240,27 @@ Flags are computed only when the pass runs, never live while I type; `:check` re
 - **Code vs prose:** never flag text in backticks or fenced code, identifier-shaped tokens (camelCase, snake_case, kebab-case, dotted paths), URLs, email addresses or file paths.
 - Save errors per 100 words for each writing session and each checked text. Over months, this is the honest measure of progress.
 
-## Slips (`:slips`): where I make mistakes and how to fix them
+## Progress (`:today`, `spell today`)
 
-One screen, navigable with vim keys:
+One view of my practice, in the app (`:today`) or on its own in a pane beside it (`spell today`, which opens the ledger read-only and redraws when the ledger changes or the day turns). `Tab` switches between today and this week (today and the 6 days before). Wide screens get two columns, a narrow pane stacks the boxes:
+
+- **practice:** meters with the number beside each: reviews done of those due, new words started of `new_per_day`, right first time, misses.
+- **words:** every word answered, ✓ or ✗ with what I typed and its first label. `j`/`k` scroll.
+- **slips:** the span's error labels as bars, most frequent first.
+- **week:** bars for the last 7 days (reviews, right %) and for cards due on each of the next 7.
+
+Red is only for misspellings (misses, ✗, the slips bars). Meters towards a target (reviews, new words) are green or neutral, never red, even on a day I haven't started. `spell_core::progress` is the one data layer for overviews; M5 extends it rather than adding another screen.
+
+## Slips: where I make mistakes and how to fix them (M5, part of the progress view)
+
+M5 grows the progress view rather than adding a screen. `:slips` is an alias that opens it on the slips panel. It adds:
+
+- **Spans:** 30 days and all time, after today and this week (`Tab` cycles them).
+
+And these panels:
 
 1. **Trend:** errors per 100 words by week (a text sparkline over the last 12 weeks), the size of my error log, and words fixed this month. A logged word counts as **fixed** once its last 3 attempts were right and its FSRS stability is at least 30 days. Fixed words drop out of the top of the log but stay in practice.
-2. **Top error labels** over 7 days, 30 days and all time (cycle with `Tab`), with counts.
+2. **Top error labels** for the span, with counts (the slips panel, extended).
 3. **Repeat offenders:** the words I miss most, my last wrong attempt beside the correct form, and whether a mnemonic exists.
 4. For the label under the cursor: its fix tip, the pattern pack that teaches it, and `Enter` to drill it now, using matching words from my error log and the packs.
 
@@ -327,8 +342,9 @@ Milestones:
 - **M1 Vim input:** the in-house single-line editor (buffer and motions ready to grow to multi-line), the `Editor` wrapper, the answer box, the keymap (leader, timeout, showcmd, counts, mappings from `init.lua`), and the command line with fixed abbreviations, completion and history, with every command registered. Tests for keymap parsing and for every answer-box key.
 - **M2 Practice (MVP):** built-in packs, FSRS, the three card modes, alignment with proof marks, labels and retype, sessions with the summary and backlog cap, the error log seeded with "outline", and the zero-input start with the first-run hint. Listen mode and the speak keys wait for M7; until then the speak keys say "No text-to-speech set up yet". After M2 I should be able to use it every day.
 - **M3 Capture:** `spell add`, `:add`, `:practice new`, the `:words` list and word view, the `spell-data` Nix package and `lex.db`, `spell data build`, definitions, variants and syllables.
+- **M3.5 Progress:** `:today` and `spell today` (a live pane): today and this week, with practice meters, the words answered, slips and the week's bars.
 - **M4 Writing and checking:** the writing editor (grown from the M1 editor or edtui, decided here), `:draft`, `:e`, `:check` with its three levels, `spell check`, `spell try`, suggestions, code-vs-prose detection, errors per 100 words.
-- **M5 Slips:** trend, labels, repeat offenders, fixed words, drill-by-label, mnemonic prompt.
+- **M5 Slips:** extends the progress view (not a separate screen): 30-day and all-time spans, trend, repeat offenders, fixed words, `Enter` to drill a label, mnemonic prompts; `:slips` opens the view on its slips panel.
 - **M6 Plan and tests:** the optional 14-day plan, `:test` and its report, CSV import/export, backup.
 - **M7 Listening** (optional): the TTS module, Listen card mode, the speak keys, `:listen`, and audio in `:test`.
 

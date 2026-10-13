@@ -1,0 +1,18 @@
+---
+source: crates/spell/src/tui/progress.rs
+expression: "draw(Range::Day, 40, 14)"
+---
+" today · Wed 14 Oct             Tab · q "
+"╭ practice ────────────────────────────╮"
+"│ reviews ■■■■■■■■■■■■■■■■■□□□□□ 14/18 │"
+"│ new     ■■■■■■■■■□□□□□□□□□□□□□  4/10 │"
+"│ right   ■■■■■■■■■■■■■■■■■■■□□□   86% │"
+"│ misses  ■■■□□□□□□□□□□□□□□□□□□□     2 │"
+"╰──────────────────────────────────────╯"
+"╭ words 4 ─────────────────────────────╮"
+"│ ✗ separate  seperate  unstressed vow…│"
+"│ ✗ receive   recieve   ie/ei          │"
+"│ ✓ outline                            │"
+"│ ✓ colour                             │"
+"│                                      │"
+"╰──────────────────────────────────────╯"

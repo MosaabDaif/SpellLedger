@@ -24,6 +24,10 @@ pub enum DbError {
     )]
     TooNew { found: u32, supported: u32 },
     #[error(
+        "the ledger is at schema version {found}, not the one this build reads; run `spell` once to update it"
+    )]
+    OtherVersion { found: u32 },
+    #[error(
         "migration {version} left {rows} rows pointing at rows that don't exist; nothing was changed"
     )]
     BrokenKeys { version: u32, rows: u32 },
@@ -50,6 +54,53 @@ impl Ledger {
         // journal_mode is stored in the file, so this only does work the first time.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Ledger::setup(conn)
+    }
+
+    /// Opens the ledger only to read it, for `spell today` running beside practice.
+    /// It never migrates, seeds or writes: a ledger at another schema version is an
+    /// error saying to run `spell` once.
+    ///
+    /// SQLite opens a WAL file read-only even with no `-wal`/`-shm` beside it (it makes
+    /// the shared-memory file itself). Should that ever fail, for example in a
+    /// directory it can't write to, the file is opened read-write instead with
+    /// `query_only` on, so SQLite still refuses every write.
+    pub fn open_read_only(path: &Path) -> Result<Ledger, DbError> {
+        use rusqlite::config::DbConfig;
+        use rusqlite::{ErrorCode, OpenFlags};
+        // Busy-wait before the first read, so a checkpoint in the practice process
+        // is waited out rather than taken for a file that can't be opened.
+        let open = |flags: OpenFlags| -> rusqlite::Result<Connection> {
+            let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+            conn.busy_timeout(std::time::Duration::from_secs(5))?;
+            schema_version(&conn)?;
+            Ok(conn)
+        };
+        let conn = match open(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+            Ok(conn) => conn,
+            // Only when read-only opening itself is the problem; any other error is real.
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if matches!(e.code, ErrorCode::CannotOpen | ErrorCode::ReadOnly) =>
+            {
+                let conn = open(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+                conn.pragma_update(None, "query_only", true)?;
+                // query_only stops SQL writes; closing must not checkpoint the WAL into
+                // the ledger either, if this is the last connection.
+                conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+                conn
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let found = schema_version(&conn)?;
+        if found > SCHEMA_VERSION {
+            return Err(DbError::TooNew {
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        if found != SCHEMA_VERSION {
+            return Err(DbError::OtherVersion { found });
+        }
+        Ok(Ledger { conn })
     }
 
     /// A throwaway ledger for tests.
@@ -101,6 +152,54 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `spell today` starting with no other spell running: the ledger closed cleanly,
+    /// so there's no -wal or -shm file beside it.
+    #[test]
+    fn read_only_opens_a_cleanly_closed_ledger_and_never_writes() {
+        let dir = crate::test_dir::TempDir::new("read-only");
+        let path = dir.path().join("ledger.db");
+        drop(Ledger::open(&path).unwrap());
+        let wal = dir.path().join("ledger.db-wal");
+        assert!(!wal.exists(), "a clean close leaves no -wal file");
+
+        let ledger = Ledger::open_read_only(&path).unwrap();
+        let words: i64 = ledger
+            .conn()
+            .query_row("SELECT count(*) FROM words", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(words, 0);
+        let write = ledger
+            .conn()
+            .execute("INSERT INTO meta (key, value) VALUES ('x', 'y')", []);
+        assert!(write.is_err(), "writes are refused");
+    }
+
+    #[test]
+    fn read_only_says_to_update_spell_for_a_newer_ledger() {
+        let dir = crate::test_dir::TempDir::new("read-only-newer");
+        let path = dir.path().join("ledger.db");
+        drop(Ledger::open(&path).unwrap());
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        let err = Ledger::open_read_only(&path).err().unwrap();
+        assert!(matches!(err, DbError::TooNew { .. }), "{err}");
+    }
+
+    #[test]
+    fn read_only_refuses_another_schema_version() {
+        let dir = crate::test_dir::TempDir::new("read-only-version");
+        let path = dir.path().join("ledger.db");
+        drop(Ledger::open(&path).unwrap());
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", 1)
+            .unwrap();
+        let err = Ledger::open_read_only(&path).err().unwrap();
+        assert!(err.to_string().contains("run `spell` once"), "{err}");
+    }
 
     /// A unique path under the system temp dir; tests clean up after themselves.
     fn temp_db(name: &str) -> std::path::PathBuf {

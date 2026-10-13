@@ -53,6 +53,13 @@ enum Command {
         #[arg(long, conflicts_with = "pack")]
         new: bool,
     },
+    /// Today's progress and slips in a pane of their own: it follows practice in
+    /// another pane as I answer. Tab switches to this week; q quits.
+    Today {
+        /// Start on this week.
+        #[arg(long)]
+        week: bool,
+    },
     /// The dictionary data (lex.db): where it is, and building it.
     Data {
         #[command(subcommand)]
@@ -106,6 +113,13 @@ fn main() -> anyhow::Result<()> {
                 };
                 cli::add(&mut ledger, lexicon.as_ref(), &config.options, capture)
             }
+        }
+        Some(Command::Today { week }) => {
+            if !std::io::stdout().is_terminal() {
+                bail!("spell today needs a terminal: stdout is not a TTY");
+            }
+            let config = config::load(&paths.config_file);
+            tui::today::run(&paths.db_file, &config, week, tui::no_color_from_env())
         }
         Some(Command::Data { command: None }) => cli::data_status(&paths),
         Some(Command::Data {

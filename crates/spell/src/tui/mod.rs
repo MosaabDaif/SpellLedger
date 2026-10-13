@@ -7,10 +7,12 @@ mod keys;
 mod line;
 mod mode;
 mod practice;
+mod progress;
 mod prompt;
 mod statusline;
 mod terminal;
 mod theme;
+pub mod today;
 mod words;
 
 use std::time::Instant;
