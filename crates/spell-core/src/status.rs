@@ -2,10 +2,9 @@
 //! and days practised in the last week.
 
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use rusqlite::{Connection, named_params};
 
-use crate::day;
+use crate::day::{self, Calendar};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StatusCounts {
@@ -19,52 +18,48 @@ pub struct StatusCounts {
 /// Counts for the statusline at `now`.
 ///
 /// `new_per_day` is the effective limit (the caller raises it while a plan runs).
-/// Review cards are due for the whole of their due day; learning steps are minutes
-/// long, so those are due only once their time has passed. Deleted words don't count.
+/// Cards are due on a day; suspended cards and deleted words don't count.
 pub fn status_counts(
     conn: &Connection,
     now: Timestamp,
-    tz: &TimeZone,
+    calendar: &Calendar,
     new_per_day: u32,
 ) -> rusqlite::Result<StatusCounts> {
-    let today = day::day_of(now, tz);
-    let (today_start, tomorrow_start) = day::bounds(today, tz);
+    let today = calendar.day_of(now);
     let week_ago = today
         .checked_sub(jiff::Span::new().days(7))
         .expect("clock within jiff's range");
+    let (today, week_ago) = (day::key(today), day::key(week_ago));
     let count = |sql: &str, params: &[(&str, &dyn rusqlite::ToSql)]| -> rusqlite::Result<u32> {
         conn.query_row(sql, params, |row| row.get(0))
     };
 
-    // Cards whose word hasn't been deleted.
-    const LIVE: &str = "cards c JOIN words w ON w.id = c.word_id AND w.deleted_at IS NULL";
+    // Cards whose word hasn't been deleted and that aren't suspended.
+    const LIVE: &str = "cards c JOIN words w ON w.id = c.word_id
+                        WHERE w.deleted_at IS NULL AND c.suspended = 0";
 
     let due = count(
-        &format!(
-            "SELECT count(*) FROM {LIVE}
-             WHERE c.suspended = 0
-               AND ((c.state = 'review' AND c.due < :tomorrow)
-                 OR (c.state IN ('learning', 'relearning') AND c.due <= :now))"
-        ),
-        named_params! { ":tomorrow": tomorrow_start.as_second(), ":now": now.as_second() },
+        &format!("SELECT count(*) FROM {LIVE} AND c.due_day <= :today"),
+        named_params! { ":today": today },
     )?;
+    // New: never reviewed and not put in the queue some other way.
     let new_available = count(
-        &format!("SELECT count(*) FROM {LIVE} WHERE c.suspended = 0 AND c.state = 'new'"),
+        &format!("SELECT count(*) FROM {LIVE} AND c.stability IS NULL AND c.due_day IS NULL"),
         &[],
     )?;
     let introduced_today = count(
-        "SELECT count(*) FROM cards WHERE introduced_at >= :today",
-        named_params! { ":today": today_start.as_second() },
+        "SELECT count(*) FROM cards WHERE introduced_day = :today",
+        named_params! { ":today": today },
     )?;
     // The seeded 'outline' is in the error log but isn't a miss I made today.
     let misses_today = count(
         "SELECT count(*) FROM attempts
          WHERE day = :today AND correct = 0 AND graded = 1 AND context != 'seed'",
-        named_params! { ":today": day::key(today) },
+        named_params! { ":today": today },
     )?;
     let days_practised = count(
         "SELECT count(DISTINCT day) FROM reviews WHERE day > :week_ago AND day <= :today",
-        named_params! { ":week_ago": day::key(week_ago), ":today": day::key(today) },
+        named_params! { ":week_ago": week_ago, ":today": today },
     )?;
 
     Ok(StatusCounts {
@@ -79,11 +74,9 @@ pub fn status_counts(
 mod tests {
     use super::*;
     use crate::db::Ledger;
+    use jiff::tz::TimeZone;
 
-    const HOUR: i64 = 3600;
-    const DAY: i64 = 24 * HOUR;
-
-    /// 2026-10-12 10:00 UTC: the day 2026-10-12 runs from 04:00 to 04:00 UTC.
+    /// 2026-10-12 10:00 UTC: with the default 04:00 start, still the day 2026-10-12.
     fn now() -> Timestamp {
         "2026-10-12T10:00:00Z".parse().unwrap()
     }
@@ -99,26 +92,29 @@ mod tests {
         ledger.conn().last_insert_rowid()
     }
 
+    /// A card with an optional stability, due day and introduction day.
     fn insert_card(
         ledger: &Ledger,
         word: &str,
-        state: &str,
-        due: Option<i64>,
-        introduced_at: Option<i64>,
+        stability: Option<f64>,
+        due_day: Option<&str>,
+        introduced_day: Option<&str>,
     ) -> i64 {
         let id = insert_word(ledger, word);
         ledger
             .conn()
             .execute(
-                "INSERT INTO cards (word_id, state, due, introduced_at) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![id, state, due, introduced_at],
+                "INSERT INTO cards (word_id, stability, due_day, introduced_day)
+                 VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![id, stability, due_day, introduced_day],
             )
             .unwrap();
         id
     }
 
     fn counts(ledger: &Ledger, new_per_day: u32) -> StatusCounts {
-        status_counts(ledger.conn(), now(), &TimeZone::UTC, new_per_day).unwrap()
+        let calendar = Calendar::new(TimeZone::UTC, day::DEFAULT_DAY_STARTS);
+        status_counts(ledger.conn(), now(), &calendar, new_per_day).unwrap()
     }
 
     #[test]
@@ -128,23 +124,21 @@ mod tests {
     }
 
     #[test]
-    fn reviews_are_due_all_day_but_learning_steps_only_when_reached() {
+    fn cards_are_due_on_or_after_their_day() {
         let ledger = Ledger::open_in_memory().unwrap();
-        let now = now().as_second();
-        insert_card(&ledger, "a", "review", Some(now + 6 * HOUR), None); // later today
-        insert_card(&ledger, "b", "review", Some(now + 17 * HOUR), None); // 03:00 tomorrow: still today
-        insert_card(&ledger, "c", "review", Some(now + 19 * HOUR), None); // 05:00 tomorrow
-        insert_card(&ledger, "d", "learning", Some(now - 60), None); // step passed
-        insert_card(&ledger, "e", "relearning", Some(now + 600), None); // in 10 minutes
+        insert_card(&ledger, "a", Some(3.0), Some("2026-10-12"), None); // today
+        insert_card(&ledger, "b", Some(3.0), Some("2026-10-01"), None); // overdue
+        insert_card(&ledger, "c", Some(3.0), Some("2026-10-13"), None); // tomorrow
+        insert_card(&ledger, "outline", None, Some("2026-10-12"), None); // queued, never reviewed
         assert_eq!(counts(&ledger, 10).due, 3);
     }
 
     #[test]
     fn deleted_and_suspended_words_are_not_due() {
         let ledger = Ledger::open_in_memory().unwrap();
-        let deleted = insert_card(&ledger, "gone", "review", Some(0), None);
-        let suspended = insert_card(&ledger, "paused", "review", Some(0), None);
-        insert_card(&ledger, "kept", "review", Some(0), None);
+        let deleted = insert_card(&ledger, "gone", Some(1.0), Some("2026-10-01"), None);
+        let suspended = insert_card(&ledger, "paused", Some(1.0), Some("2026-10-01"), None);
+        insert_card(&ledger, "kept", Some(1.0), Some("2026-10-01"), None);
         let conn = ledger.conn();
         conn.execute("UPDATE words SET deleted_at = 1 WHERE id = ?1", [deleted])
             .unwrap();
@@ -159,26 +153,25 @@ mod tests {
     #[test]
     fn new_left_respects_the_daily_limit() {
         let ledger = Ledger::open_in_memory().unwrap();
-        let now = now().as_second();
         for i in 0..5 {
-            insert_card(&ledger, &format!("new{i}"), "new", None, None);
+            insert_card(&ledger, &format!("new{i}"), None, None, None);
         }
         // Three introduced today, one yesterday.
         for i in 0..3 {
             insert_card(
                 &ledger,
                 &format!("today{i}"),
-                "learning",
-                Some(now + 60),
-                Some(now - HOUR),
+                Some(1.0),
+                Some("2026-10-13"),
+                Some("2026-10-12"),
             );
         }
         insert_card(
             &ledger,
             "yesterday",
-            "review",
-            Some(now + DAY),
-            Some(now - DAY),
+            Some(1.0),
+            Some("2026-10-13"),
+            Some("2026-10-11"),
         );
         assert_eq!(
             counts(&ledger, 4).new_left,
@@ -196,7 +189,7 @@ mod tests {
         // (correct, graded, context, day)
         for (correct, graded, context, day) in [
             (0, 1, "practice", "2026-10-12"), // counts
-            (0, 0, "practice", "2026-10-12"), // a repeat in the session
+            (0, 0, "practice", "2026-10-12"), // a re-show after a miss
             (1, 1, "practice", "2026-10-12"), // right
             (0, 1, "try", "2026-10-12"),      // counts
             (0, 1, "seed", "2026-10-12"),     // the seeded 'outline'
@@ -212,28 +205,39 @@ mod tests {
         assert_eq!(counts(&ledger, 10).misses_today, 2);
     }
 
+    fn insert_review(ledger: &Ledger, word_id: i64, day: &str) -> rusqlite::Result<usize> {
+        ledger.conn().execute(
+            "INSERT INTO reviews (word_id, at, day, rating, mode, elapsed_days,
+                                  stability, difficulty, due_day)
+             VALUES (?1, 0, ?2, 3, 'recall', 1, 1.0, 5.0, ?2)",
+            rusqlite::params![word_id, day],
+        )
+    }
+
     #[test]
     fn days_practised_counts_distinct_days_in_the_last_week() {
         let ledger = Ledger::open_in_memory().unwrap();
-        let id = insert_word(&ledger, "weird");
-        // Today twice, 3 and 6 days ago, and 7 days ago (outside the week).
-        for day in [
-            "2026-10-12",
-            "2026-10-12",
-            "2026-10-09",
-            "2026-10-06",
-            "2026-10-05",
+        let a = insert_word(&ledger, "weird");
+        let b = insert_word(&ledger, "rhythm");
+        // Today (two cards), 3 and 6 days ago, and 7 days ago (outside the week).
+        for (id, day) in [
+            (a, "2026-10-12"),
+            (b, "2026-10-12"),
+            (a, "2026-10-09"),
+            (a, "2026-10-06"),
+            (a, "2026-10-05"),
         ] {
-            ledger
-                .conn()
-                .execute(
-                    "INSERT INTO reviews (word_id, at, day, rating, mode, state_before,
-                                          stability, difficulty, due)
-                     VALUES (?1, 0, ?2, 3, 'recall', 'review', 1.0, 5.0, 0)",
-                    rusqlite::params![id, day],
-                )
-                .unwrap();
+            insert_review(&ledger, id, day).unwrap();
         }
         assert_eq!(counts(&ledger, 10).days_practised, 3);
+    }
+
+    #[test]
+    fn a_card_gets_one_review_per_day() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let id = insert_word(&ledger, "weird");
+        insert_review(&ledger, id, "2026-10-12").unwrap();
+        let err = insert_review(&ledger, id, "2026-10-12").unwrap_err();
+        assert!(err.to_string().contains("UNIQUE"), "{err}");
     }
 }

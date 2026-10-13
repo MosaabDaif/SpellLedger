@@ -38,6 +38,8 @@ pub struct Options {
     pub tts: Vec<String>,
     /// How long to wait for the next key of a mapping, in milliseconds.
     pub timeoutlen: u32,
+    /// The local hour (0 to 23) at which a new day starts.
+    pub day_starts: u8,
 }
 
 impl Default for Options {
@@ -52,6 +54,7 @@ impl Default for Options {
             listen_after_days: 21,
             tts: vec!["piper".into(), "espeak-ng".into()],
             timeoutlen: 1000,
+            day_starts: crate::day::DEFAULT_DAY_STARTS,
         }
     }
 }
@@ -163,6 +166,12 @@ pub const OPTIONS: &[OptionInfo] = &[
         expected: "milliseconds from 0 to 10000",
         summary: "how long to wait for the next key of a mapping",
     },
+    OptionInfo {
+        name: "day_starts",
+        kind: Kind::Int,
+        expected: "an hour from 0 to 23",
+        summary: "the hour a new day starts, so a late session counts for the evening",
+    },
 ];
 
 pub fn info(name: &str) -> Option<&'static OptionInfo> {
@@ -236,6 +245,7 @@ impl Options {
                 self.tts = list;
             }
             "timeoutlen" => self.timeoutlen = int_in(&value, 0, 10_000).ok_or_else(invalid)?,
+            "day_starts" => self.day_starts = int_in(&value, 0, 23).ok_or_else(invalid)? as u8,
             _ => unreachable!("every OPTIONS entry has a match arm"),
         }
         Ok(())
@@ -284,6 +294,7 @@ impl Options {
             "listen_after_days" => self.listen_after_days.to_string(),
             "tts" => self.tts.join(","),
             "timeoutlen" => self.timeoutlen.to_string(),
+            "day_starts" => self.day_starts.to_string(),
             _ => unreachable!("every OPTIONS entry has a match arm"),
         };
         Some(text)
@@ -323,6 +334,7 @@ mod tests {
         assert_eq!(o.listen_after_days, 21);
         assert_eq!(o.tts, ["piper", "espeak-ng"]);
         assert_eq!(o.timeoutlen, 1000);
+        assert_eq!(o.day_starts, 4);
     }
 
     #[test]
@@ -367,6 +379,7 @@ mod tests {
             ("spelling", OptValue::Str("ize".into())),
             ("tts", OptValue::List(vec!["say".into()])),
             ("timeoutlen", OptValue::Bool(true)),
+            ("day_starts", OptValue::Int(24)),
         ];
         for (name, value) in cases {
             let err = o.set(name, value.clone()).unwrap_err();

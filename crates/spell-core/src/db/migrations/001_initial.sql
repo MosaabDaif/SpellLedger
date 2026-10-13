@@ -34,22 +34,22 @@ CREATE TABLE words (
     deleted_at        INTEGER                        -- `dd` in the words list; `u` clears it. History stays.
 );
 
--- One scheduling card per word: the FSRS memory state and our own learning steps.
+-- One scheduling card per word: its FSRS memory state. Intervals are whole days (at
+-- least one), so a card is due on a day, not at an instant, and there are no
+-- minute-long learning steps: the re-show later in the same session does that job.
+-- A card is new until its first graded review gives it a stability.
 CREATE TABLE cards (
-    word_id       INTEGER PRIMARY KEY REFERENCES words(id) ON DELETE CASCADE,
-    state         TEXT    NOT NULL DEFAULT 'new'
-                          CHECK (state IN ('new', 'learning', 'review', 'relearning')),
-    step          INTEGER NOT NULL DEFAULT 0,    -- index into the learning or relearning steps
-    due           INTEGER,                       -- NULL while new
-    stability     REAL,                          -- FSRS stability in days; NULL while new
-    difficulty    REAL,                          -- FSRS difficulty, 1 to 10; NULL while new
-    last_review   INTEGER,
-    reps          INTEGER NOT NULL DEFAULT 0,
-    lapses        INTEGER NOT NULL DEFAULT 0,
-    suspended     INTEGER NOT NULL DEFAULT 0 CHECK (suspended IN (0, 1)),
-    introduced_at INTEGER                        -- first shown; counts against new_per_day that day
+    word_id         INTEGER PRIMARY KEY REFERENCES words(id) ON DELETE CASCADE,
+    stability       REAL,                        -- FSRS stability in days; NULL while new
+    difficulty      REAL,                        -- FSRS difficulty, 1 to 10; NULL while new
+    due_day         TEXT,                        -- NULL while new (or set to put a word in the queue)
+    last_review_day TEXT,
+    reps            INTEGER NOT NULL DEFAULT 0,
+    lapses          INTEGER NOT NULL DEFAULT 0,
+    suspended       INTEGER NOT NULL DEFAULT 0 CHECK (suspended IN (0, 1)),
+    introduced_day  TEXT                         -- first shown; counts against new_per_day that day
 );
-CREATE INDEX cards_due ON cards(due) WHERE suspended = 0;
+CREATE INDEX cards_due ON cards(due_day) WHERE suspended = 0;
 
 -- A sitting: a practice session, a drill, `:test new`, a `:test` run or a dictation.
 -- `:test` runs live here (kind = 'test') rather than in a table of their own.
@@ -83,11 +83,11 @@ CREATE TABLE writings (
 -- Every time I spelt something and the app judged it. The error log is a view over this.
 -- `context` is the spec's "where" (a reserved word in SQL).
 --
--- `graded` marks the attempts that count: for the error log, the fixed rule, labels,
--- repeat errors, "missed twice" and FSRS. Graded: the first Recall or Listen answer to
--- a word in a session; logged misses from try, check, write and listen; correct tries;
--- test answers; the seeded 'outline'. Not graded: Study copies, retypes after a miss,
--- and repeats later in the same session.
+-- `graded` marks the attempts that count for the error log, the fixed rule, labels,
+-- repeat errors and "missed twice". Graded: the first Recall or Listen answer to a word
+-- on a day (which is also its FSRS review); logged misses from try, check, write and
+-- listen; correct tries; test answers; the seeded 'outline'. Not graded: Study copies,
+-- retypes after a miss, and re-shows after a miss. Ungraded attempts are still stored.
 CREATE TABLE attempts (
     id         INTEGER PRIMARY KEY,
     word_id    INTEGER REFERENCES words(id) ON DELETE SET NULL,  -- NULL: a correct `try` of a word not in practice
@@ -107,7 +107,9 @@ CREATE TABLE attempts (
 CREATE INDEX attempts_word ON attempts(word_id, at);
 CREATE INDEX attempts_day ON attempts(day);
 
--- Every FSRS review, kept so an optimiser can be fitted later.
+-- Graded FSRS reviews: at most one per card per day (the unique index), so how often
+-- I relaunch or press Enter can't change scheduling. Every attempt, including
+-- same-day ones, stays in `attempts` for an optimiser to use later.
 -- Both memory states are stored: the one before lets a 1-4 override on the result
 -- screen recompute the review without replaying the card's history; the one after
 -- is the stability history that "fixed this month" is worked out from.
@@ -118,15 +120,15 @@ CREATE TABLE reviews (
     at                INTEGER NOT NULL,
     day               TEXT    NOT NULL,
     rating            INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 4),  -- 1 Again, 2 Hard, 3 Good, 4 Easy
-    mode              TEXT    NOT NULL CHECK (mode IN ('study', 'recall', 'listen')),
-    state_before      TEXT    NOT NULL CHECK (state_before IN ('new', 'learning', 'review', 'relearning')),
+    mode              TEXT    NOT NULL CHECK (mode IN ('recall', 'listen')),  -- Study is never graded
+    elapsed_days      INTEGER NOT NULL,          -- whole days since the previous review; 0 for the first
     stability_before  REAL,                      -- NULL for a new card
     difficulty_before REAL,
     stability         REAL    NOT NULL,          -- after this review
     difficulty        REAL    NOT NULL,
-    due               INTEGER NOT NULL
+    due_day           TEXT    NOT NULL
 );
-CREATE INDEX reviews_word ON reviews(word_id, at);
+CREATE UNIQUE INDEX reviews_one_per_day ON reviews(word_id, day);
 CREATE INDEX reviews_day ON reviews(day);
 
 -- Per-day numbers that no other table can give: dictation accuracy and time per plan block.
@@ -179,8 +181,9 @@ CREATE TABLE meta (
     value TEXT NOT NULL
 ) WITHOUT ROWID;
 
--- The dictionary tables (lex_wordlist, lex_variants, lex_defs) arrive with M3, either
--- here (migration 002) or in a separate, rebuildable lex.db. See the M0 review notes.
+-- The dictionary tables (word list, variants, definitions) live in a separate lex.db that
+-- the app opens read-only (M3). It can be rebuilt any time, so this file holds only my
+-- own data; captured words copy what they need (definition, part of speech, syllables).
 
 -- Every word I've misspelt at least once (in a graded attempt), with whether it's fixed.
 -- Fixed: the last 3 graded attempts were right and FSRS stability is at least 30 days.

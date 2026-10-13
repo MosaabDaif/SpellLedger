@@ -13,6 +13,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
+use spell_core::day::Calendar;
 use spell_core::db::Ledger;
 use spell_core::options::Options;
 use spell_core::paths::Paths;
@@ -370,6 +371,8 @@ impl App {
             }
             Command::Set => self.set(parsed.args),
             Command::Source => self.source(),
+            #[cfg(debug_assertions)]
+            Command::Panic => panic!(":panic: testing the terminal restore"),
         }
     }
 
@@ -489,7 +492,7 @@ impl App {
         match status_counts(
             self.ledger.conn(),
             Timestamp::now(),
-            &self.tz,
+            &Calendar::new(self.tz.clone(), self.options.day_starts),
             self.options.new_per_day,
         ) {
             Ok(counts) => self.counts = counts,

@@ -109,8 +109,8 @@ mod tests {
         conn.execute_batch(
             "INSERT INTO words (id, headword, origin, created_at) VALUES (1, 'rhythm', 'builtin', 0);
              INSERT INTO cards (word_id) VALUES (1);
-             INSERT INTO reviews (word_id, at, day, rating, mode, state_before, stability, difficulty, due)
-             VALUES (1, 0, '2026-10-12', 3, 'recall', 'new', 2.3, 5.0, 0);",
+             INSERT INTO reviews (word_id, at, day, rating, mode, elapsed_days, stability, difficulty, due_day)
+             VALUES (1, 0, '2026-10-12', 3, 'recall', 0, 2.3, 5.0, '2026-10-14');",
         )
         .unwrap();
         conn

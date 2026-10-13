@@ -12,6 +12,9 @@ pub enum Command {
     Quit,
     Set,
     Source,
+    /// Debug builds only: panics, to try the terminal restore by hand.
+    #[cfg(debug_assertions)]
+    Panic,
 }
 
 pub struct CommandInfo {
@@ -114,6 +117,14 @@ pub fn parse(line: &str) -> Result<Option<Parsed<'_>>, ParseError> {
     if line.is_empty() {
         return Ok(None);
     }
+    // Hidden: not in the table, so no prefix reaches it and `:help` doesn't list it.
+    #[cfg(debug_assertions)]
+    if line == "panic" {
+        return Ok(Some(Parsed {
+            command: Command::Panic,
+            args: "",
+        }));
+    }
     // The name is the leading run of letters, as in vim: `:q!`, `:set x=1`.
     let name_end = line
         .find(|c: char| !c.is_ascii_alphabetic())
@@ -196,6 +207,14 @@ mod tests {
         assert_eq!(ok("help about").args, "about");
         assert_eq!(parse("source other.lua"), Err(ParseError::NoArgs("source")));
         assert_eq!(parse("q now"), Err(ParseError::NoArgs("quit")));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn panic_is_hidden_and_exact() {
+        assert_eq!(ok("panic").command, Command::Panic);
+        assert!(parse("pan").is_err());
+        assert!(COMMANDS.iter().all(|c| c.name != "panic"));
     }
 
     #[test]

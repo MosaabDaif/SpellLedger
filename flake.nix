@@ -4,10 +4,6 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     crane.url = "github:ipetkov/crane";
-    rust-overlay = {
-      url = "github:oxalica/rust-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs =
@@ -15,40 +11,22 @@
       self,
       nixpkgs,
       crane,
-      rust-overlay,
     }:
     let
       systems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
-      forAllSystems =
-        f:
-        nixpkgs.lib.genAttrs systems (
-          system:
-          f (
-            import nixpkgs {
-              inherit system;
-              overlays = [ rust-overlay.overlays.default ];
-            }
-          )
-        );
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f (import nixpkgs { inherit system; }));
 
       # Everything that depends on `pkgs`, built once per system.
       project =
         pkgs:
         let
           inherit (pkgs) lib;
-          # Latest stable; Cargo.toml's rust-version (1.88) is the floor.
-          toolchain = pkgs.rust-bin.stable.latest.default.override {
-            extensions = [
-              "rust-src"
-              "rust-analyzer"
-              "clippy"
-              "rustfmt"
-            ];
-          };
-          craneLib = (crane.mkLib pkgs).overrideToolchain (_: toolchain);
+          # nixpkgs' own Rust (1.98 at the time of writing). Cargo.toml's rust-version
+          # (1.88) is the declared floor; clippy's incompatible_msrv lint guards it.
+          craneLib = crane.mkLib pkgs;
 
           # Cargo sources plus the other files the build and tests read:
           # SQL migrations (include_str!) and insta snapshots.
@@ -83,7 +61,6 @@
         in
         {
           inherit
-            toolchain
             craneLib
             src
             commonArgs
@@ -111,7 +88,10 @@
         in
         {
           inherit (p) spell;
-          fmt = p.craneLib.cargoFmt { inherit (p) src; pname = "spell"; };
+          fmt = p.craneLib.cargoFmt {
+            inherit (p) src;
+            pname = "spell";
+          };
           clippy = p.craneLib.cargoClippy (
             p.commonArgs
             // {
@@ -130,25 +110,25 @@
         }
       );
 
-      devShells = forAllSystems (
-        pkgs:
-        let
-          p = project pkgs;
-        in
-        {
-          default = pkgs.mkShell {
-            packages = [
-              p.toolchain # rustc, cargo, clippy, rustfmt, rust-analyzer
-              pkgs.cargo-nextest
-              pkgs.sqlite
-              # Text-to-speech for Listen mode (M7).
-              pkgs.espeak-ng
-              # The Piper engine is `piper-tts` (`piper` in nixpkgs is a gaming-mouse tool).
-              # Left out for now: its closure is 3.6 GiB (torch, triton). Uncomment for M7.
-              # pkgs.piper-tts
-            ];
-          };
-        }
-      );
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = [
+            pkgs.rustc
+            pkgs.cargo
+            pkgs.clippy
+            pkgs.rustfmt
+            pkgs.rust-analyzer
+            pkgs.cargo-nextest
+            pkgs.sqlite
+            # Text-to-speech for Listen mode (M7).
+            pkgs.espeak-ng
+            # The Piper engine is `piper-tts` (`piper` in nixpkgs is a gaming-mouse tool).
+            # Left out for now: its closure is 3.6 GiB (torch, triton). Uncomment for M7.
+            # pkgs.piper-tts
+          ];
+          # rust-analyzer needs the standard library's source.
+          RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
+        };
+      });
     };
 }

@@ -1,6 +1,6 @@
 # Spell Ledger: build spec
 
-Read this whole file before writing any code. Then do M0, show me the module layout and the schema, and stop for my review.
+Read this whole file before writing any code. It includes the decisions made after the first review; `docs/spec-review.md` has the reasoning behind them and proposed defaults for later milestones. Where the two disagree, this file wins.
 
 ## What we're building
 
@@ -14,7 +14,7 @@ Principles. When in doubt, choose the smaller thing.
 4. **British English writing.** en-GB is the only target. An American spelling in prose is a slip. Code is left alone.
 5. **Produce, don't recognise.** Never show a word before I've typed an attempt, except in Study mode, on purpose.
 6. **No checking while I type.** No autocorrect, completion, suggestions or underlines while I write. Checking happens only after I commit: `Enter`, `:check` or `spell try`.
-7. **Offline and private.** The app never touches the network. No telemetry, no auto-update. All my data lives in one SQLite file.
+7. **Offline and private.** The app never touches the network. No telemetry, no auto-update. All my data lives in one SQLite file. Dictionary data lives in a second, rebuildable file that the app only reads.
 
 ## About me
 
@@ -33,11 +33,13 @@ Principles. When in doubt, choose the smaller thing.
 
 ## Stack
 
-- **Rust**, edition 2024, MSRV 1.88. One cargo workspace with two crates:
+- **Rust**, edition 2024, MSRV 1.88 (declared as `rust-version` in Cargo.toml; no separate MSRV check). One cargo workspace with two crates:
   - `spell-core` (lib): data, scheduling, alignment, classifier, text checking. No terminal dependencies. Fully unit-tested.
   - `spell` (bin): the TUI and the CLI.
 - `ratatui` 0.30 + `crossterm` 0.29.
-- `edtui` 0.11.x (MIT) for vim editing: single-line mode for answer boxes, multi-line for writing. Wrap it in our own `Editor` type so it can be replaced. **Spike it first**: confirm it builds with ratatui 0.30, that single-line mode works, and that we can read its current mode for the statusline and cursor shape. If any of these fail, stop and propose a small in-house modal editor instead.
+- Vim editing is in-house: a small modal editor for the single-line answer and retype boxes (M1). Design its buffer and motions so they could grow to multi-line. Whether the writing editor (M4) grows from it or uses `edtui` 0.11.x (MIT) is decided at M4. Either way, wrap it in our own `Editor` type so it can be replaced.
+  - Nothing that edits text may touch the system clipboard: checked emails pass through the editor.
+  - If edtui comes back at M4: no default features (no clipboard, no syntax highlighting), filter the keys it can't handle (it panics on F-keys, Insert and Shift-Tab), and draw with our colours and the real terminal cursor, not its own.
 - `fsrs` (open-spaced-repetition/fsrs-rs, FSRS-6) for scheduling. Not `rs-fsrs`.
 - `rusqlite` (bundled) with `PRAGMA user_version` migrations.
 - `mlua` 0.12 (`lua54`, `vendored`) for config only: an `init.lua`, like Neovim.
@@ -48,12 +50,18 @@ Principles. When in doubt, choose the smaller thing.
 ## Nix
 
 `flake.nix` with:
-- `devShells.default`: Rust ≥ 1.88 (fenix or rust-overlay), rust-analyzer, clippy, rustfmt, cargo-nextest, sqlite, and espeak-ng and piper if nixpkgs has them.
+- `devShells.default`: nixpkgs' own Rust (rustc, cargo, clippy, rustfmt, rust-analyzer; no fenix or rust-overlay), cargo-nextest, sqlite and espeak-ng. Piper stays out until M7: its package is `piper-tts` (`piper` is a mouse tool), and its closure is 3.6 GiB.
 - `packages.default`: built with crane.
-- `checks`: fmt, clippy with `-D warnings`, tests.
-- From M3 on, `packages.spell-data`: the British word list and spelling variants (SCOWL with VarCon) and Open English WordNet, fetched with pinned hashes. First check whether nixpkgs already packages SCOWL with British lists and VarCon (`pkgs.scowl`); use it if so, otherwise `fetchurl` the releases. Wrap the default package so `SPELL_DATA_DIR` points at `spell-data`, so that on NixOS everything works with no setup. Nix fetches data at build time; the app itself never downloads anything.
+- `checks`: fmt, clippy with `--all-targets -D warnings`, tests.
+- From M3 on, `packages.spell-data`, built at build time into `lex.db` (see Data):
+  - the British word list: `hunspellDicts.en_GB-ise`, and `en_GB-ize` for `spelling = "oxford"` (SCOWL size 60, UTF-8), expanded into plain word lists with hunspell's `unmunch`, plus its REP table for ranking suggestions;
+  - spelling variants: VarCon, from `pkgs.scowl.src`;
+  - Open English WordNet, fetched with a pinned hash;
+  - British hyphenation patterns, `hyphenDicts.en_GB`, for the syllables of captured words.
 
-Verify every attribute name with `nix search nixpkgs` and comment out any that don't exist. `nix flake check` must pass. No Home Manager module yet.
+  Wrap the default package so `SPELL_DATA_DIR` points at `spell-data`, so that on NixOS everything works with no setup. Nix fetches data at build time; the app itself never downloads anything.
+
+Verify every attribute name with `nix eval --raw nixpkgs#<attr>.name` (`nix search` also matches look-alikes) and comment out any that don't exist. `nix flake check` must pass. No Home Manager module yet.
 
 ## The vim interface (the most important section)
 
@@ -73,10 +81,10 @@ Verify every attribute name with `nix search nixpkgs` and comment out any that d
 ```
 
 - One main pane: a centred column, at most about 72 characters wide.
-- **Statusline** (one row): the mode, the view and position, due and new counts, today's misses, and days practised in the last week (`5/7d`, a gentler measure than a streak). While a plan runs it also shows `day 4/14`. On the right: pending keys (like vim's `showcmd`).
+- **Statusline** (one row): the mode, the view and position, due and new counts, today's misses, and days practised in the last week (`5/7d`, a gentler measure than a streak). While a plan runs it also shows `day 4/14`. On the right: pending keys (like vim's `showcmd`). When the row is too narrow, segments drop from the right in this order: plan day, `5/7d`, misses, new. The mode, position, due count and pending keys always stay.
 - **Command line** (one row) below it, exactly like vim: `:` commands, `/` search, messages and errors (`E: unknown command: foo`).
 - Colours: the default theme uses only the terminal's 16 ANSI colours, so it matches my terminal. One optional theme (catppuccin mocha). Respect `NO_COLOR`. Never use colour alone to carry meaning; pair it with a glyph, strike-through or underline.
-- Cursor shape follows the mode: block in NORMAL, bar in INSERT, underline in replace. Restore the terminal's cursor on exit and on panic.
+- Cursor shape follows the mode: block in NORMAL, bar in INSERT, COMMAND and SEARCH, underline in REPLACE. Restore the terminal's cursor on exit and on panic. Debug builds have a hidden `:panic` command to test that by hand.
 - Must work over SSH and inside tmux or Herdr panes. Minimum size 60×16.
 
 ### Getting started without vim
@@ -89,6 +97,7 @@ Verify every attribute name with `nix search nixpkgs` and comment out any that d
 
 - **NORMAL**: navigation and commands. The default for lists and result screens.
 - **INSERT**: typing. Answer boxes open straight in INSERT so I can type at once.
+- **REPLACE**: after `R`, typing over letters.
 - **VISUAL**: in the writing editor.
 - **COMMAND** after `:`, **SEARCH** after `/`.
 - `Esc` and `Ctrl-[` always return to NORMAL. An insert-mode escape mapping such as `jk` can be set in config.
@@ -96,9 +105,10 @@ Verify every attribute name with `nix search nixpkgs` and comment out any that d
 ### Answer box (single line)
 
 - Opens in INSERT. `Enter` submits from INSERT or NORMAL.
-- `Esc` switches to NORMAL so I can fix letters the vim way: `h l w b e 0 ^ $ f t ; ,`, `x r s ~`, `cw ciw dw D C`, `u Ctrl-r .`, `i a I A`. Counts work (`3x`).
-- INSERT keys: Backspace, `Ctrl-w` (delete word), `Ctrl-u` (delete to start).
-- Paste is ignored (drop bracketed paste). No completion of any kind.
+- `Esc` switches to NORMAL so I can fix letters the vim way: `h l w b e 0 ^ $ f t ; ,`, `x r s ~`, `cw ciw dw D C`, `u Ctrl-r .`, `i a I A R`. Counts work (`3x`).
+- INSERT keys: Backspace (and `Ctrl-h`), `Ctrl-w` (delete word), `Ctrl-u` (delete to start). Only letters, spaces, apostrophes and hyphens can be typed.
+- `:` opens the command line even in INSERT, because an answer never contains `:` (the first-run hint says `:help`). This holds in the single-line answer and retype boxes only, never in the writing editor.
+- Paste is ignored here (drop bracketed paste); it still works on the command line. No completion of any kind.
 - Fixing an attempt before pressing `Enter` is not penalised. It is still recall.
 
 ### Normal-mode keys in practice
@@ -115,8 +125,10 @@ Verify every attribute name with `nix search nixpkgs` and comment out any that d
 
 ### Command line
 
-- Commands accept unique prefixes, Tab completion, and history with Up/Down:
-  `:practice [pack|label]` `:add <word> [| sentence [| source]]` `:test new` `:try <word>` `:words` `:slips` `:write [15m] [200w]` `:w` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
+- Commands, with Tab completion and history with Up/Down:
+  `:practice [pack|label]` `:add <word> [| sentence [| source]]` `:test new` `:try <word>` `:words` `:slips` `:draft [15m] [200w]` `:e <file>` `:w [path]` `:wq` `:x` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
+- Abbreviations are fixed, vim-style, and declared in the command table (`h[elp]`, `se[t]`, `pr[actice]`, `dr[aft]`, …), so they never change meaning when a milestone adds a command. An exact name always wins, and `:w`, `:wr` and `:write` always save. Commands not built yet say which milestone brings them.
+- Tab completes command names, option names, pack names and file paths. It never completes the word in `:add` or `:try`: that would spell it for me.
 - `:help` (and `?` in NORMAL) opens a scrollable overlay generated from the live keymap and command table, so it never goes out of date.
 - Multi-key sequences use `timeoutlen` (default 1000 ms) and show pending keys in the statusline.
 
@@ -132,6 +144,7 @@ s.opt.retention = 0.90
 s.opt.spelling = "ise"            -- or "oxford": accepts -ize, still requires -yse
 s.opt.listen_after_days = 21
 s.opt.tts = { "piper", "espeak-ng" }
+s.opt.day_starts = 4              -- the hour a new day starts (a late session counts for the evening)
 s.keymap.set("i", "jk", "<Esc>")
 s.keymap.set("n", "<leader>h", "hint")
 ```
@@ -158,22 +171,25 @@ s.keymap.set("n", "<leader>h", "hint")
 
 ### Three card modes
 
-A word moves up a mode after consecutive successes and down after a miss.
+A word moves up a mode after consecutive successes and down after a miss. The mode is worked out from the word's history each time, not stored: Study if it has no graded success yet or its last two graded answers were wrong; Listen if its stability passes `listen_after_days` and a TTS engine is available now; otherwise Recall.
 
-1. **Study** (look, cover, write, check): for new words and any word missed twice in a row. Shows the word in syllables, the memory tip and the example sentence. `Enter` covers it, then I type it from memory.
+1. **Study** (look, cover, write, check): for new words and any word missed twice in a row. Shows the word in syllables, the memory tip and the example sentence. `Enter` covers it, then I type it from memory. Study is never graded: it is always followed by a Recall re-show later in the same session, and that Recall answer is the day's graded review. So nothing loops in ungraded Study.
 2. **Recall** (the default): the front shows the part of speech, letter count, definition, and the example sentence with the word gapped. I type the word.
 3. **Listen**: text-to-speech says the word, then the sentence. The front shows only the gapped sentence. I type the word. Used once a card's stability passes `listen_after_days`, and only when a TTS engine is available; otherwise stay in Recall.
 
 ### After I submit
 
 - **Correct:** a short confirmation, the word in syllables, and the tip. `Enter` for the next card.
-- **Wrong:** the proof-marks view (below), the error labels each with a one-line fix tip, then a retype box in INSERT. I must type the correct spelling once to continue. For words I've missed twice, hide the proof view during the retype (cover, then write). The word comes back 3 to 7 cards later in the same session, one mode easier. Only the first attempt per session counts for FSRS.
+- **Wrong:** the proof-marks view (below), the error labels each with a one-line fix tip, then a retype box in INSERT. I must type the correct spelling once to continue. For words I've missed twice, hide the proof view during the retype (cover, then write). The word comes back 3 to 7 cards later in the same session, one mode easier. That re-show is ungraded: only the first graded answer per word per day counts.
 
 ### FSRS
 
 - Ratings: wrong → Again; correct with a hint → Hard; correct → Good; Easy only by manual override (`4`).
-- Use the `fsrs` crate's next-state calculation with desired retention 0.90 (configurable). Implement short learning and relearning steps yourself (defaults 1 min and 10 min; relearn 10 min).
-- Store every review, so an optimiser can be added later. Don't build the optimiser now.
+- Use the `fsrs` crate's next-state calculation with desired retention 0.90 (configurable).
+- A card gets at most one graded FSRS review per day: its first Recall or Listen answer that day. Study and re-shows after a miss are ungraded.
+- No clock-based learning or relearning steps: the re-show later in the session does that job. Intervals are at least one day, and cards are due on a day.
+- A day starts at `day_starts` (default 04:00 local time), for FSRS and for every "today" in the app.
+- Store every review, and every attempt graded or not, so an optimiser can be added later and could use same-day data. Don't build the optimiser now.
 
 ## Diff and error analysis
 
@@ -189,32 +205,33 @@ This is the heart of the app. Implement it yourself (no crate) and test it thoro
   - unstressed vowel → "Find the word family: definite ← finite, relevant ← relate."
   - missing double letter → "Count the consonants syllable by syllable: ac-com-mo-date."
   - Americanism → "Prose is British: colour, centre, organise. Leave code American."
-- **Suggestions** (for `:check`, `z=` and `spell try`): rank candidates from the British word list by our alignment distance, breaking ties with a phonetic key (Double Metaphone). Implementing it in-house is fine; ask before adding a crate for it.
+- **Suggestions** (for `:check`, `z=` and `spell try`): rank candidates from the British word list by our alignment distance, using Hunspell's REP table of common misspellings, and breaking ties with a phonetic key (Double Metaphone). Implementing it in-house is fine; ask before adding a crate for it.
 - Golden tests, at minimum: seperate, definately, recieve, beleive, wierd, accomodate, embarass, occurence, untill, goverment, enviroment, rythm, tommorrow, wensday, febuary, color, realize, analyze, traveled, "out line", alot, and loose (for lose, in a cloze). Add a `proptest` property: applying the ops to the attempt reproduces the target.
 
 ## Capture from reading
 
 - CLI, which works without the TUI running: `spell add <word> [-c "the sentence I saw it in"] [-s "source"]`. It must finish in under 100 ms. Batch mode: `spell add -` reads `word<TAB>sentence<TAB>source` lines from stdin.
 - In the TUI: `:add word | sentence | source`, or `o` in the words list.
-- On save, look up offline the definition, the part of speech, and the British/American variant (see Data). If I captured an American spelling, say so in the command line and offer to save the British form instead.
+- On save, look up offline the definition, the part of speech, the syllables and the British/American variant (see Data), and copy them into the word's row, so the ledger stands on its own if `lex.db` is missing or rebuilt. Syllables come from the British hyphenation patterns; try a minimum fragment of one letter, and keep it if splits like def·i·nite·ly come out right. Built-in words keep their hand-written syllables. If I captured an American spelling, say so in the command line and offer to save the British form instead.
 - `:test new` in the TUI, or `spell test --new` in a shell, runs a short session on today's captures: Study first, then Recall with my own captured sentence as the cloze. Captures also join the next practice queue automatically.
 
 ## Writing and checking
 
 This is the everyday British-writing part of the app: three ways in, one check pass.
 
-1. **`:write [15m] [200w]`**: a full-screen vim editor for free writing. The timer and word target are optional, show only in the statusline, and never stop me.
-2. **`spell check <file>`** or **`spell check -`** (stdin): opens text I wrote elsewhere (an email draft, a note, a message) in the same editor with the check pass already run. `:w` writes back to the file like vim, keeping its line endings and final newline. For stdin, `:w <path>` saves it, or I can log errors and quit.
+1. **`:draft [15m] [200w]`**: a full-screen vim editor for free writing. The timer and word target are optional, show only in the statusline, and never stop me. `:w` saves the draft in the ledger.
+2. **`spell check <file>`** or **`spell check -`** (stdin), or **`:e <file>`** from inside the app: opens text I wrote elsewhere (an email draft, a note, a message) in the same editor with the check pass already run. `:w` writes back to the file like vim, keeping its line endings and final newline; `:wq` and `:x` save and close. For stdin, `:w <path>` saves it, or I can log errors and quit.
 3. **`spell try <word>`** (and `:try <word>`): a deliberate "is this right?" for one word I'm unsure of while writing elsewhere. I type my best attempt and get ✓ or ✗.
    - ✗: show up to three British suggestions with one-line definitions. Pressing `1` to `3` logs my attempt against that word, with proof marks and labels, and adds it to practice. Any other key exits without logging.
    - An American spelling: show the British form and log it as an Americanism.
    - A real word that's a known homophone trap (such as "loose"): say so and show the alternatives with definitions.
    - Correct tries are recorded but don't change scheduling.
 
-The check pass (`:check`; it also runs when `spell check` opens) flags:
-- words not in the British word list (SCOWL size 60, following the `spelling` option) or my personal dictionary;
-- Americanisms (via VarCon), with the British form;
-- listed homophone traps and one-word/two-word traps (alot, every day/everyday), for me to confirm.
+The check pass (`:check`; it also runs when `spell check` opens) has three levels for spelling, plus traps:
+- **Not a word:** not in the British word list (Hunspell en_GB, SCOWL size 60, -ise or -ize following the `spelling` option) or my personal dictionary. An error.
+- **Americanism:** an American form where British has a clear preference (color, center, aging, judgment, -ize under `spelling = "ise"`). Flagged with the British form; I can confirm it's intended with `zg`.
+- **Accepted British variant:** both forms are British (learned/learnt, spelled/spelt, dreamed/dreamt, burned/burnt). Not flagged. This level comes from VarCon's British markings plus a small hand-kept list in `spell-core`.
+- **Traps:** listed homophone traps and one-word/two-word traps (alot, every day/everyday), for me to confirm.
 
 Flags are computed only when the pass runs, never live while I type; `:check` re-runs it after edits. Keys follow vim's spell commands: `]s` and `[s` move between flags, `z=` shows suggestions for the flag under the cursor, `zg` adds the word to my personal dictionary, and `zw` confirms an error and logs it. When logging, I type the correct form myself (production, not recognition), and it's saved with my attempt.
 
@@ -252,16 +269,17 @@ Repeat errors for a day = distinct words already in my error log before that day
 
 ## Data
 
-- `$XDG_DATA_HOME/spell-ledger/ledger.db`, WAL mode. One file, so I can back it up with my own tools.
-- Suggested tables (adapt them if you have a good reason, and show me the schema in M0):
-  - `words`: headword, syllables, part of speech, definition, example, tip, mnemonic, tags (JSON), us_form, origin, captured_sentence, captured_source, created_at. A word that belongs to several packs is stored once with several tags.
-  - `cards`: FSRS state, due, stability, difficulty, mode, lapses, suspended.
-  - `reviews`.
-  - `attempts`: target, typed, correct, where (practice / try / write / check / listen / test), ops (JSON), labels (JSON), time.
-  - `writings`, `daily` (errors per 100, dictation accuracy, repeat errors, minutes per block), `tests`, `plan`, `user_dict`.
-  - `lex_defs`, `lex_variants`, `lex_wordlist` for imported dictionary data.
+- `$XDG_DATA_HOME/spell-ledger/ledger.db`, WAL mode. One file holding only my own data, so I can back it up with my own tools.
+- Tables (the schema is in `crates/spell-core/src/db/migrations/`):
+  - `words`: headword, syllables, part of speech, definition, example, tip, mnemonic, tags (JSON), us_form, origin, captured sentence, source and time, created_at, deleted_at (deleting keeps the history, so `u` can undo it). A word that belongs to several packs is stored once with several tags.
+  - `cards`: FSRS stability and difficulty, due day, last review day, reps, lapses, suspended, the day it was introduced. The card mode is derived, not stored.
+  - `reviews`: at most one graded review per card per day, with the memory state before and after (the before-state lets a 1–4 override recompute it).
+  - `attempts`: target, typed, correct, graded, context (practice / try / write / check / listen / test / seed; the "where", renamed because `where` is a reserved word in SQL), ops (JSON), labels (JSON, stable keys), time.
+  - `sessions` (`:test` runs are sessions), `writings` (word and error counts; the text only for drafts and the test, never for checked files), `daily` (dictation counts and seconds per plan block; store counts, not ratios), `plans` and `plan_days`, `test_words` (the 100-word list, picked once and stored), `user_dict`, `meta`.
   - `error_log` is a view, including whether each word is fixed.
-- **Dictionary data:** on first run, if `SPELL_DATA_DIR` is set (the Nix package sets it), import it automatically. Otherwise `spell data build <dir>` imports files I downloaded myself and prints the URLs and licences (Open English WordNet is CC-BY 4.0; SCOWL/VarCon have their own permissive licence). Show the attributions in `:help about`.
+  - Every row with a date also stores its local day ('YYYY-MM-DD'), which turns at `day_starts`.
+- `lex.db` holds the dictionary data (word lists, variants, definitions, hyphenation patterns). The app opens it read-only and it can be rebuilt at any time; `user_dict` stays in `ledger.db`.
+- **Dictionary data:** the Nix package builds `lex.db` at build time and `SPELL_DATA_DIR` points at it. Otherwise `spell data build <dir>` builds `$XDG_DATA_HOME/spell-ledger/lex.db` from files I downloaded myself and prints the URLs and licences (Open English WordNet is CC-BY 4.0; SCOWL/VarCon and the Hunspell en_GB dictionaries have their own permissive licences; the hyphenation patterns are MPL-2.0). Nothing imports implicitly, so `spell add` stays fast. Show the attributions in `:help about`.
 - The built-in packs work without this data. `:check`, `spell try` and definitions for captured words need it, and the app says so plainly when it's missing.
 - `:export csv` and `:import csv` (word, definition, sentence, tip). `spell backup` writes a JSON backup.
 
@@ -294,16 +312,19 @@ Every word needs syllables, a part of speech, a one-line definition in plain lea
 ## How to work
 
 Build in milestones, in order. After each one:
-1. Run `cargo nextest run`, `cargo clippy -- -D warnings` and `nix build`.
+1. Run `cargo nextest run`, `cargo clippy --all-targets -- -D warnings`, `nix flake check` and `nix build`.
 2. Run the TUI in a real terminal and try the new flow yourself.
-3. Stop and give me a short reading guide: files added or changed, the 3 to 5 key types and functions, the order to read them in, and anything you couldn't verify.
+3. Review: a full multi-reviewer pass at M2 and M4, a single review pass for the other milestones.
+4. Stop and give me a short reading guide: files added or changed, the 3 to 5 key types and functions, the order to read them in, and anything you couldn't verify.
+
+Apply the proposed defaults in `docs/spec-review.md` as each milestone comes. Ask me first only about the ones that change how the app behaves for me.
 
 Milestones:
 - **M0 Skeleton:** workspace, flake, migrations, config loading, statusline, command line, `:help`, `:q`, cursor shapes, themes. Write a short `CLAUDE.md` holding the conventions from this file and a pointer to `SPEC.md`.
-- **M1 Vim input:** edtui spike, the `Editor` wrapper, the answer box, the keymap (leader, timeout, showcmd), and the command line with completion and history. Tests for keymap parsing.
+- **M1 Vim input:** the in-house single-line editor (buffer and motions ready to grow to multi-line), the `Editor` wrapper, the answer box, the keymap (leader, timeout, showcmd, counts, mappings from `init.lua`), and the command line with fixed abbreviations, completion and history, with every command registered. Tests for keymap parsing and for every answer-box key.
 - **M2 Practice (MVP):** built-in packs, FSRS, the three card modes, alignment with proof marks, labels and retype, sessions with the summary and backlog cap, the error log seeded with "outline", and the zero-input start with the first-run hint. Listen mode and the speak keys wait for M7; until then the speak keys say "No text-to-speech set up yet". After M2 I should be able to use it every day.
-- **M3 Capture:** `spell add`, `:add`, `:test new`, the `spell-data` Nix package, dictionary import, definitions and variants.
-- **M4 Writing and checking:** `:write`, `:check`, `spell check`, `spell try`, suggestions, code-vs-prose detection, errors per 100 words.
+- **M3 Capture:** `spell add`, `:add`, `:test new`, the `spell-data` Nix package and `lex.db`, `spell data build`, definitions, variants and syllables.
+- **M4 Writing and checking:** the writing editor (grown from the M1 editor or edtui, decided here), `:draft`, `:e`, `:check` with its three levels, `spell check`, `spell try`, suggestions, code-vs-prose detection, errors per 100 words.
 - **M5 Slips:** trend, labels, repeat offenders, fixed words, drill-by-label, mnemonic prompt.
 - **M6 Plan and tests:** the optional 14-day plan, `:test` and its report, CSV import/export, backup.
 - **M7 Listening** (optional): the TTS module, Listen card mode, the speak keys, `:listen`, and audio in `:test`.

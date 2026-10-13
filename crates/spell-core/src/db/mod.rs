@@ -145,7 +145,7 @@ mod tests {
         .unwrap();
         let id = conn.last_insert_rowid();
         conn.execute(
-            "INSERT INTO cards (word_id, state, stability) VALUES (?1, 'review', ?2)",
+            "INSERT INTO cards (word_id, stability) VALUES (?1, ?2)",
             rusqlite::params![id, stability],
         )
         .unwrap();
