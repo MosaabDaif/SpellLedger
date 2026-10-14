@@ -47,6 +47,14 @@ pub enum Then {
     /// `:try` on a trap word: a number logs my attempt against that alternative; any
     /// other key means I meant what I typed, a right try.
     TrapTry { typed: String },
+    /// `z=` on the learning list: the word starting at `start` on `line` becomes the
+    /// item; `log` when it was misspelt (my slip).
+    FixLine {
+        line: usize,
+        start: usize,
+        typed: String,
+        log: bool,
+    },
     /// Nothing to pick: any key closes it.
     Close,
 }
@@ -111,6 +119,8 @@ impl App {
         self.progress = None;
         self.word = None;
         self.words = None;
+        // The learning list closes, kept for next time.
+        self.close_learning(false);
         self.writing = Some(writing);
     }
 
@@ -476,6 +486,15 @@ impl App {
                 self.log_try(&typed, &item)
             }
             (None, Then::TrapTry { typed }) => self.record_right_try(&typed),
+            (
+                Some(item),
+                Then::FixLine {
+                    line,
+                    start,
+                    typed,
+                    log,
+                },
+            ) => self.fix_line(line, start, &typed, &item, log),
             _ => {}
         }
         if self.try_quits {

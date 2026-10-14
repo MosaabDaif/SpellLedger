@@ -57,7 +57,7 @@ pub struct Saved {
     pub word_id: i64,
     pub headword: String,
     /// A new word, rather than one already in the ledger (a built-in word, or an
-    /// earlier capture: its sentence and source are replaced).
+    /// earlier capture: my sentence is added to its sentences).
     pub new: bool,
     /// Its part of speech and definition, when the dictionary has them.
     pub pos: Option<String>,
@@ -66,6 +66,8 @@ pub struct Saved {
     pub not_in_sentence: bool,
     /// It had been suspended or deleted, and capturing it brought it back.
     pub restored: bool,
+    /// For a word that already had a sentence of mine: what became of this one.
+    pub sentence_added: Option<Added>,
 }
 
 /// Saves a capture. `word` is saved as given: decide on the British form first.
@@ -84,26 +86,30 @@ pub fn save(
     let us_form = lex.and_then(|l| l.us_form(&headword));
 
     let tx = conn.transaction()?;
-    let existing: Option<(i64, bool, bool)> = tx
+    let existing: Option<(i64, bool, bool, Option<String>)> = tx
         .query_row(
-            "SELECT w.id, w.deleted_at IS NOT NULL, COALESCE(c.suspended, 0)
+            "SELECT w.id, w.deleted_at IS NOT NULL, COALESCE(c.suspended, 0),
+                    w.captured_sentence
              FROM words w LEFT JOIN cards c ON c.word_id = w.id WHERE w.headword = ?1",
             [&headword],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
+    let mut sentence_added = None;
     let (word_id, new, restored) = match existing {
-        Some((id, deleted, suspended)) => {
-            // Mine wins: fill only what's missing. The sentence and source are this
-            // capture's, and it counts as captured today.
+        Some((id, deleted, suspended, first_sentence)) => {
+            // Mine wins: fill only what's missing, and it counts as captured today.
+            // The sentence becomes the first of mine if there's none yet; otherwise it
+            // joins them (up to 3), never replacing one.
             tx.execute(
                 "UPDATE words SET
                     pos        = COALESCE(pos, ?2),
                     definition = COALESCE(definition, ?3),
                     us_form    = COALESCE(us_form, ?4),
-                    captured_sentence = COALESCE(?5, captured_sentence),
+                    captured_sentence = COALESCE(captured_sentence, ?5),
                     captured_source   = CASE WHEN ?5 IS NULL THEN COALESCE(?6, captured_source)
-                                             ELSE ?6 END,
+                                             WHEN captured_sentence IS NULL THEN ?6
+                                             ELSE captured_source END,
                     captured_at = ?7,
                     deleted_at  = NULL
                  WHERE id = ?1",
@@ -118,6 +124,11 @@ pub fn save(
                 ],
             )?;
             tx.execute("UPDATE cards SET suspended = 0 WHERE word_id = ?1", [id])?;
+            if first_sentence.is_some()
+                && let Some(text) = &sentence
+            {
+                sentence_added = Some(add_sentence(&tx, id, text, source.as_deref(), now)?);
+            }
             (id, false, deleted || suspended)
         }
         None => {
@@ -158,7 +169,71 @@ pub fn save(
         pos,
         definition,
         restored,
+        sentence_added,
     })
+}
+
+/// How many of my own sentences a word keeps: the captured one and up to two more.
+pub const MY_SENTENCES: usize = 3;
+
+/// What became of a sentence for a word that already had one of mine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// One more of mine.
+    Yes,
+    /// The word already has [`MY_SENTENCES`] of mine: not added.
+    Full,
+    /// It's one I already gave.
+    Already,
+}
+
+/// Adds one of my sentences to a word, never replacing one: the captured sentence
+/// stays the first, the others follow in `my_sentences`.
+pub fn add_sentence(
+    conn: &Connection,
+    word_id: i64,
+    text: &str,
+    source: Option<&str>,
+    now: Timestamp,
+) -> rusqlite::Result<Added> {
+    let added = would_add(conn, word_id, text)?;
+    if added == Added::Yes {
+        conn.execute(
+            "INSERT INTO my_sentences (word_id, text, source, added_at) VALUES (?1, ?2, ?3, ?4)",
+            params![word_id, text, source, now.as_second()],
+        )?;
+    }
+    Ok(added)
+}
+
+/// What [`add_sentence`] would do, without doing it (the learning list says so first).
+pub fn would_add(conn: &Connection, word_id: i64, text: &str) -> rusqlite::Result<Added> {
+    let (first, mine): (Option<String>, Vec<String>) = (
+        conn.query_row(
+            "SELECT captured_sentence FROM words WHERE id = ?1",
+            [word_id],
+            |r| r.get(0),
+        )?,
+        conn.prepare("SELECT text FROM my_sentences WHERE word_id = ?1")?
+            .query_map([word_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?,
+    );
+    if first.as_deref() == Some(text) || mine.iter().any(|m| m == text) {
+        return Ok(Added::Already);
+    }
+    if usize::from(first.is_some()) + mine.len() >= MY_SENTENCES {
+        return Ok(Added::Full);
+    }
+    Ok(Added::Yes)
+}
+
+/// My sentences for a word after the captured one, oldest first.
+pub fn more_sentences(conn: &Connection, word_id: i64) -> rusqlite::Result<Vec<String>> {
+    conn.prepare_cached(
+        "SELECT text FROM my_sentences WHERE word_id = ?1 ORDER BY added_at, rowid",
+    )?
+    .query_map([word_id], |r| r.get(0))?
+    .collect()
 }
 
 /// The headword to save: the word as I typed it, unless only its capital is new. A
@@ -398,7 +473,49 @@ mod tests {
             .unwrap();
         assert_eq!(
             (sentence.as_str(), at),
-            ("Ephemeral joys.", later.as_second())
+            ("old ephemeral", later.as_second()),
+            "the first sentence stays; it counts as captured today"
+        );
+        assert_eq!(again.sentence_added, Some(Added::Yes));
+        assert_eq!(
+            more_sentences(ledger.conn(), again.word_id).unwrap(),
+            ["Ephemeral joys."]
+        );
+    }
+
+    #[test]
+    fn up_to_three_of_my_sentences_never_replacing_one() {
+        let (_dir, lex) = fixture();
+        let mut ledger = Ledger::open_in_memory().unwrap();
+        let mut save_with = |s: &str| {
+            save(
+                ledger.conn_mut(),
+                Some(&lex),
+                capture("ephemeral", Some(s)),
+                now(),
+            )
+            .unwrap()
+            .sentence_added
+        };
+        assert_eq!(
+            save_with("One ephemeral thing."),
+            None,
+            "the first is the captured one"
+        );
+        assert_eq!(save_with("Two ephemeral things."), Some(Added::Yes));
+        assert_eq!(save_with("Three ephemeral things."), Some(Added::Yes));
+        assert_eq!(save_with("Four ephemeral things."), Some(Added::Full));
+        assert_eq!(save_with("Two ephemeral things."), Some(Added::Already));
+        let card = crate::practice::card::load(ledger.conn(), 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            card.captured_sentence.as_deref(),
+            Some("One ephemeral thing.")
+        );
+        assert_eq!(
+            card.my_sentences,
+            ["Two ephemeral things.", "Three ephemeral things."]
         );
     }
 

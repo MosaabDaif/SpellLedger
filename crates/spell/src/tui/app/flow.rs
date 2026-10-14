@@ -29,10 +29,12 @@ use crate::editor::Editor;
 impl App {
     /// Starts practising: a new `sessions` row and the first batch.
     pub(super) fn start_practice(&mut self, selection: Selection) {
-        // Practice comes to the front: the writing editor closes first (or says why not).
+        // Practice comes to the front: the writing editor closes first (or says why not),
+        // and the learning list closes, kept for next time.
         if !self.close_writing(false) {
             return;
         }
+        self.close_learning(false);
         self.end_session();
         // Practice comes to the front: a list or word left open would hide it.
         self.words = None;

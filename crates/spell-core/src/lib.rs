@@ -20,6 +20,7 @@ pub mod grade;
 pub mod homophones;
 pub mod hyphen;
 pub mod labels;
+pub mod learning;
 pub mod lex;
 pub mod options;
 pub mod packs;

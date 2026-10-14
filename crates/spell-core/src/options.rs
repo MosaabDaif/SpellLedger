@@ -29,6 +29,8 @@ pub struct Options {
     pub session_size: u32,
     /// New words per day outside a plan. A running plan raises it to 15.
     pub new_per_day: u32,
+    /// The learning list drills this many of its words at once; the rest wait.
+    pub learn_now: u32,
     /// FSRS desired retention.
     pub retention: f64,
     pub spelling: Spelling,
@@ -49,6 +51,7 @@ impl Default for Options {
             leader: ' ',
             session_size: 20,
             new_per_day: 20,
+            learn_now: 10,
             retention: 0.90,
             spelling: Spelling::Ise,
             listen_after_days: 21,
@@ -137,6 +140,12 @@ pub const OPTIONS: &[OptionInfo] = &[
         summary: "new words per day (at least 15 while a plan runs)",
     },
     OptionInfo {
+        name: "learn_now",
+        kind: Kind::Int,
+        expected: "a whole number from 1 to 50",
+        summary: "words the learning list drills at once; the rest wait for the coming days",
+    },
+    OptionInfo {
         name: "retention",
         kind: Kind::Float,
         expected: "a number from 0.70 to 0.99",
@@ -211,6 +220,7 @@ impl Options {
             }
             "session_size" => self.session_size = int_in(&value, 1, 200).ok_or_else(invalid)?,
             "new_per_day" => self.new_per_day = int_in(&value, 0, 100).ok_or_else(invalid)?,
+            "learn_now" => self.learn_now = int_in(&value, 1, 50).ok_or_else(invalid)?,
             "retention" => {
                 let x = match value {
                     OptValue::Float(x) => x,
@@ -286,6 +296,7 @@ impl Options {
             "leader" => self.leader.to_string(),
             "session_size" => self.session_size.to_string(),
             "new_per_day" => self.new_per_day.to_string(),
+            "learn_now" => self.learn_now.to_string(),
             "retention" => format!("{:.2}", self.retention),
             "spelling" => match self.spelling {
                 Spelling::Ise => "ise".into(),

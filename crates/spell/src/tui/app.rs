@@ -33,6 +33,7 @@ use spell_core::status::{StatusCounts, status_counts};
 use super::commands::{self, Command};
 use super::help::{HelpDoc, HelpView, SearchResult};
 use super::keys::{self, Action, Context, Key, Keymap, Lookup};
+use super::learning::Learning;
 use super::mode::{CursorShape, Mode};
 use super::practice::{Practice, Screen};
 use super::progress::ProgressView;
@@ -119,6 +120,8 @@ pub struct App {
     choice: Option<Choice>,
     /// The writing editor (`:draft`, `:e`, `spell check`), over practice.
     writing: Option<Writing>,
+    /// The learning list (`:learning`), over practice.
+    learning: Option<Learning>,
     /// `zw`: the word being logged, waiting for its right form on the command line.
     correcting: Option<Correcting>,
     /// Started by `spell try`: the app quits once the try is done.
@@ -157,6 +160,8 @@ pub enum Start {
     },
     /// `spell try <word>`.
     Try(String),
+    /// `spell learn` with no word: the learning list, with lines from stdin added.
+    Learning(String),
 }
 
 /// An `:add` waiting for its y/n.
@@ -213,6 +218,7 @@ impl App {
             popup: None,
             choice: None,
             writing: None,
+            learning: None,
             correcting: None,
             try_quits: false,
             farewell: None,
@@ -231,6 +237,10 @@ impl App {
             Start::Check { path, text } => {
                 app.start_practice(Selection::Daily);
                 app.open_text(path, &text, true);
+            }
+            Start::Learning(more) => {
+                app.start_practice(Selection::Daily);
+                app.open_learning(&more);
             }
             Start::Try(word) => {
                 app.start_practice(Selection::Daily);
@@ -352,9 +362,9 @@ impl App {
             Event::Paste(text) => {
                 if self.prompt.is_none()
                     && self.overlay().is_none()
-                    && let Some(writing) = &mut self.writing
+                    && (self.writing.is_some() || self.learning.is_some())
                 {
-                    writing.editor.paste(&text);
+                    self.ed_mut().paste(&text);
                 } else if let Some(prompt) = &mut self.prompt {
                     text.lines()
                         .next()
@@ -590,6 +600,10 @@ impl App {
                 self.correcting = None;
                 self.help = None;
                 self.ed_mut().escape();
+                // Leaving INSERT (or Esc in NORMAL) checks the learning list.
+                if self.learning.is_some() && self.overlay().is_none() {
+                    self.recheck();
+                }
             }
             Action::CommandLine => self.open_prompt(PromptKind::Command),
             Action::Search => self.open_prompt(PromptKind::Search),
@@ -667,6 +681,10 @@ impl App {
             Action::Mnemonic => self.edit_mnemonic(),
             Action::Syllables => self.edit_syllables(),
             Action::HideSentence => self.hide_sentence(),
+            Action::NextFlag if self.learning.is_some() => self.jump_to_problem(true),
+            Action::PrevFlag if self.learning.is_some() => self.jump_to_problem(false),
+            Action::Suggest if self.learning.is_some() => self.suggest_on_list(),
+            Action::GoodWord if self.learning.is_some() => self.pass_on_list(),
             Action::NextFlag => self.jump_to_flag(true),
             Action::PrevFlag => self.jump_to_flag(false),
             Action::Suggest => self.suggest_here(),
@@ -706,37 +724,46 @@ impl App {
         }
     }
 
-    /// Quits: the session's end is recorded; every answer is already saved.
     /// Quits. Unsaved changes to a file stop it (`:q!` discards them, through
     /// [`App::quit_writing`]); a draft is saved in the ledger first.
     fn quit_app(&mut self) {
         if self.writing.is_some() && !self.close_writing(false) {
             return;
         }
+        self.close_learning(false);
         self.end_session();
         self.quit = true;
     }
 
-    /// The editor keys go to: the writing editor when it's open, else the answer box.
+    /// The editor keys go to: the learning list or the writing editor when one is open
+    /// (never both), else the answer box.
     fn ed(&self) -> &Editor {
-        self.writing.as_ref().map_or(&self.editor, |w| &w.editor)
-    }
-
-    fn ed_mut(&mut self) -> &mut Editor {
-        match &mut self.writing {
-            Some(writing) => &mut writing.editor,
-            None => &mut self.editor,
+        match (&self.learning, &self.writing) {
+            (Some(list), _) => &list.editor,
+            (None, Some(writing)) => &writing.editor,
+            (None, None) => &self.editor,
         }
     }
 
-    /// An editor is on screen: the writing editor, or practice's answer box.
+    fn ed_mut(&mut self) -> &mut Editor {
+        match (&mut self.learning, &mut self.writing) {
+            (Some(list), _) => &mut list.editor,
+            (None, Some(writing)) => &mut writing.editor,
+            (None, None) => &mut self.editor,
+        }
+    }
+
+    /// An editor is on screen: the learning list, the writing editor, or practice's
+    /// answer box.
     fn has_editor(&self) -> bool {
-        self.writing.is_some() || self.practice.has_box()
+        self.learning.is_some() || self.writing.is_some() || self.practice.has_box()
     }
 
     /// The active editor's contexts: (NORMAL, typing).
     fn editor_contexts(&self) -> (Context, Context) {
-        if self.writing.is_some() {
+        if self.learning.is_some() {
+            (Context::Learning, Context::WritingTyping)
+        } else if self.writing.is_some() {
             (Context::Writing, Context::WritingTyping)
         } else {
             (Context::Answer, Context::Typing)
@@ -773,6 +800,9 @@ impl App {
                 {
                     return;
                 }
+                if self.learning.is_some() {
+                    return self.close_learning(parsed.bang);
+                }
                 if self.writing.is_some() {
                     return self.quit_writing(info.command, parsed.bang);
                 }
@@ -781,6 +811,10 @@ impl App {
             Command::Write => self.write_command(parsed.args, parsed.bang),
             Command::Draft => self.draft_command(parsed.args),
             Command::Edit => self.edit_command(parsed.args, parsed.bang),
+            Command::Check if self.learning.is_some() => {
+                self.recheck();
+                self.info("checked");
+            }
             Command::Check => self.check_command(),
             Command::Try => self.try_command(parsed.args),
             Command::Help => {
@@ -793,7 +827,13 @@ impl App {
             Command::Panic => panic!(":panic: testing the terminal restore"),
             Command::Practice => self.practice_command(parsed.args),
             Command::Add => self.add_command(parsed.args, false),
+            // `:learn` with no word: the learning list (and on the list, learn it).
+            Command::Learn if parsed.args.is_empty() && self.learning.is_some() => {
+                self.learn_list()
+            }
+            Command::Learn if parsed.args.is_empty() => self.open_learning(""),
             Command::Learn => self.add_command(parsed.args, true),
+            Command::Learning => self.open_learning(""),
             Command::Words => self.open_words(),
             Command::Today => self.open_progress(),
             Command::Test
@@ -984,6 +1024,7 @@ impl App {
                 frame.render_widget(Paragraph::new(lines).style(self.theme.text), column);
             }
             (None, None, Some(list)) => list.render(column, frame.buffer_mut(), &self.theme, today),
+            (None, None, None) if self.learning.is_some() => self.draw_learning(frame, main),
             (None, None, None) if self.writing.is_some() => self.draw_writing(frame, column),
             (None, None, None) => self.draw_practice(frame, column),
         }
@@ -1111,9 +1152,10 @@ impl App {
             (None, _, _) if self.progress.is_some() => ("today".into(), None),
             (None, Some(_), _) => ("word".into(), None),
             (None, None, Some(list)) => ("words".into(), Some(list.position())),
-            (None, None, None) => match &self.writing {
-                Some(writing) => (self.writing_status(writing), Some(writing.position())),
-                None => ("practice".into(), Some(self.practice.session.position())),
+            (None, None, None) => match (&self.learning, &self.writing) {
+                (Some(list), _) => (list.status(), None),
+                (None, Some(writing)) => (self.writing_status(writing), Some(writing.position())),
+                (None, None) => ("practice".into(), Some(self.practice.session.position())),
             },
         };
         // vim's showcmd: a pending mapping, or the editor command being typed.
@@ -1151,7 +1193,7 @@ fn is_answer_char(c: char) -> bool {
 
 /// Cuts `text` to `width` columns, ending in `…` when something was cut, so a
 /// clipped message never looks complete.
-fn fit(text: &str, width: usize) -> String {
+pub(super) fn fit(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
         return text.to_string();
     }
@@ -1178,6 +1220,7 @@ fn config_message(config: &Config) -> Option<Message> {
 }
 
 mod flow;
+mod learning_view;
 mod progress_view;
 mod try_view;
 mod word_views;

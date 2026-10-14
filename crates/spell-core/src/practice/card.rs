@@ -25,6 +25,8 @@ pub struct Card {
     pub example: Option<String>,
     /// The sentence I captured it from, if I did.
     pub captured_sentence: Option<String>,
+    /// More sentences of mine, from capturing it again (up to two more).
+    pub my_sentences: Vec<String>,
     /// Graded reviews so far: which example sentence is shown turns on it.
     pub reps: u32,
     pub tip: Option<String>,
@@ -52,6 +54,14 @@ impl Card {
 }
 
 pub fn load(conn: &Connection, word_id: i64) -> rusqlite::Result<Option<Card>> {
+    let Some(mut card) = load_row(conn, word_id)? else {
+        return Ok(None);
+    };
+    card.my_sentences = crate::capture::more_sentences(conn, word_id)?;
+    Ok(Some(card))
+}
+
+fn load_row(conn: &Connection, word_id: i64) -> rusqlite::Result<Option<Card>> {
     conn.query_row(
         "SELECT w.id, w.headword, w.syllables, w.pos, w.definition, w.example, w.tip,
                 w.mnemonic, w.tags, w.us_form,
@@ -85,6 +95,7 @@ pub fn load(conn: &Connection, word_id: i64) -> rusqlite::Result<Option<Card>> {
                 last_review_day: parse_day(r.get(13)?),
                 suspended: r.get(14)?,
                 captured_sentence: r.get(15)?,
+                my_sentences: Vec::new(),
                 reps: r.get(16)?,
             })
         },

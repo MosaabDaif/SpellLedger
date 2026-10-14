@@ -22,6 +22,8 @@ pub enum Context {
     WritingTyping,
     /// The writing editor in NORMAL: the check keys.
     Writing,
+    /// The learning list (`:learning`) in NORMAL.
+    Learning,
     /// The `:` command line and the `/` search line.
     Prompt,
     /// Practice screens without a box: Study before covering, the result, the summary.
@@ -40,11 +42,12 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order `:help` lists them.
-    pub const ALL: [Context; 11] = [
+    pub const ALL: [Context; 12] = [
         Context::Typing,
         Context::Answer,
         Context::WritingTyping,
         Context::Writing,
+        Context::Learning,
         Context::Card,
         Context::List,
         Context::Word,
@@ -64,6 +67,7 @@ impl Context {
             Context::Progress => "Progress (:today)",
             Context::WritingTyping => "Writing editor, typing (INSERT)",
             Context::Writing => "Writing editor (NORMAL): :draft, :e, spell check",
+            Context::Learning => "The learning list (NORMAL): :learning, spell learn",
             Context::Prompt => "Command line (:) and search (/)",
             Context::Help => "Help",
             Context::Everywhere => "Everywhere",
@@ -329,6 +333,7 @@ impl Default for Keymap {
         use Action::*;
         use KeyCode::{BackTab, Backspace as Bs, Down as DownKey, End, Enter, Esc, Home, Tab};
         let (writing_typing, writing) = (Context::WritingTyping, Context::Writing);
+        let learning = Context::Learning;
         let (typing, answer, card, list, word, progress, prompt, help, everywhere) = (
             Context::Typing,
             Context::Answer,
@@ -459,6 +464,29 @@ impl Default for Keymap {
             ),
             (writing, one(':'), CommandLine),
             (writing, one('?'), Help),
+            (
+                learning,
+                vec![Token::Key(Key::plain(']')), Token::Key(Key::plain('s'))],
+                NextFlag,
+            ),
+            (
+                learning,
+                vec![Token::Key(Key::plain('[')), Token::Key(Key::plain('s'))],
+                PrevFlag,
+            ),
+            (
+                learning,
+                vec![Token::Key(Key::plain('z')), Token::Key(Key::plain('='))],
+                Suggest,
+            ),
+            (
+                learning,
+                vec![Token::Key(Key::plain('z')), Token::Key(Key::plain('g'))],
+                GoodWord,
+            ),
+            (learning, code(Esc), Normal),
+            (learning, one(':'), CommandLine),
+            (learning, one('?'), Help),
             (prompt, code(Enter), Run),
             (prompt, code(Esc), Normal),
             (prompt, code(Bs), Backspace),
@@ -530,6 +558,7 @@ impl Keymap {
             "n" => &[
                 Context::Answer,
                 Context::Writing,
+                Context::Learning,
                 Context::Card,
                 Context::List,
                 Context::Word,

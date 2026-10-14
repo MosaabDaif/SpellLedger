@@ -4,6 +4,7 @@ mod app;
 mod commands;
 mod help;
 mod keys;
+mod learning;
 mod line;
 mod mode;
 mod practice;

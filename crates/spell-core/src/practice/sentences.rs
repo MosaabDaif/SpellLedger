@@ -1,7 +1,8 @@
 //! Which sentence a card shows, so I meet a word in different contexts.
 //!
 //! The sentences, in order:
-//! 1. the one I captured it with (`spell add -c`), always first;
+//! 1. mine, always first: the one I captured it with (`spell add -c`), then up to two
+//!    more from capturing it again;
 //! 2. a built-in word's own example;
 //! 3. up to 3 from `lex.db`: Tatoeba first, then Leipzig news;
 //! 4. WordNet's example, only when there's nothing else.
@@ -21,7 +22,32 @@ use crate::lex::Lexicon;
 
 /// The card's sentences, best first.
 pub fn for_card(card: &Card, lex: Option<&Lexicon>, hidden: &HashSet<String>) -> Vec<String> {
-    let word = &card.headword;
+    let mine: Vec<&str> = card
+        .captured_sentence
+        .iter()
+        .chain(&card.my_sentences)
+        .map(String::as_str)
+        .collect();
+    sentences(&card.headword, &mine, card.example.as_deref(), lex, hidden)
+}
+
+/// The sentence a word's card would show first, before it's saved: the learning list
+/// shows it so I can see each word will have a good one.
+pub fn preview(headword: &str, mine: Option<&str>, lex: Option<&Lexicon>) -> Option<String> {
+    let mine: Vec<&str> = mine.into_iter().collect();
+    sentences(headword, &mine, None, lex, &HashSet::new())
+        .into_iter()
+        .next()
+}
+
+/// The sentences for `word` in the order above.
+fn sentences(
+    word: &str,
+    mine: &[&str],
+    example: Option<&str>,
+    lex: Option<&Lexicon>,
+    hidden: &HashSet<String>,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut push = |text: &str, theirs: bool| {
         if fits(text, word, theirs) && !hidden.contains(text) && !out.iter().any(|s| s == text) {
@@ -30,10 +56,10 @@ pub fn for_card(card: &Card, lex: Option<&Lexicon>, hidden: &HashSet<String>) ->
     };
     // Mine and the hand-written ones are trusted: a homophone pack's example may use
     // practice and practise side by side on purpose.
-    if let Some(captured) = &card.captured_sentence {
-        push(captured, false);
+    for text in mine {
+        push(text, false);
     }
-    if let Some(example) = &card.example {
+    if let Some(example) = example {
         push(example, false);
     }
     if let Some(lex) = lex {

@@ -822,6 +822,7 @@ fn command_history_survives_a_restart_but_try_is_never_kept() {
 }
 
 mod capture;
+mod learning;
 mod practice;
 mod today;
 mod writing;

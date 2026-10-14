@@ -5,11 +5,11 @@ use spell_core::lex::Lexicon;
 use spell_core::lex::build::{self, Sources};
 
 /// A tiny dictionary: colour/color, ephemeral with a definition and two sentences.
-fn lexicon(dir: &TempDir) -> Lexicon {
+pub(super) fn lexicon(dir: &TempDir) -> Lexicon {
     let sources = Sources::in_dir(&dir.0);
     let write = |p: &std::path::Path, text: &str| std::fs::write(p, text).unwrap();
-    write(&sources.ise_words, "colour\nephemeral\n");
-    write(&sources.ize_words, "colour\nephemeral\n");
+    write(&sources.ise_words, "colour\nephemeral\nreceive\n");
+    write(&sources.ize_words, "colour\nephemeral\nreceive\n");
     write(&sources.affix, "REP 1\nREP f ph\n");
     write(&sources.varcon, "A Cv: color / B C: colour\n");
     write(
@@ -34,7 +34,7 @@ fn lexicon(dir: &TempDir) -> Lexicon {
     Lexicon::open(&out).unwrap()
 }
 
-fn app_with_lexicon(dir: &TempDir) -> App {
+pub(super) fn app_with_lexicon(dir: &TempDir) -> App {
     let mut app = app();
     app.lexicon = Some(lexicon(dir));
     app

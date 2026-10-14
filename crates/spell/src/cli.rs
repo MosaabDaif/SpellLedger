@@ -10,7 +10,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use jiff::Timestamp;
-use spell_core::capture::{self, Capture, Saved};
+use spell_core::capture::{self, Added, Capture, Saved};
 use spell_core::db::Ledger;
 use spell_core::lex::build::{self, FILES, Sources};
 use spell_core::lex::{LexError, Lexicon};
@@ -117,6 +117,11 @@ pub fn describe(saved: &Saved, known: Option<bool>, have_lexicon: bool) -> Vec<S
     }
     if saved.restored {
         notes.push("it's back in practice".into());
+    }
+    match saved.sentence_added {
+        Some(Added::Yes) => notes.push("sentence added to mine".into()),
+        Some(Added::Full) => notes.push("it already has 3 of my sentences: not added".into()),
+        Some(Added::Already) | None => {}
     }
     notes
 }

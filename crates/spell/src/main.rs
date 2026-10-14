@@ -47,8 +47,12 @@ enum Command {
     },
     /// Capture a word and drill it now (Study, then Recall), beyond new_per_day; then
     /// the daily queue.
+    ///
+    /// With no word: the learning list, for many words at once. `spell learn -` adds
+    /// lines from stdin to it (`word | sentence | source`, or TAB-separated).
     Learn {
-        word: String,
+        /// The word; none for the learning list, `-` to add stdin's lines to it.
+        word: Option<String>,
         /// The sentence I found it in.
         #[arg(short = 'c', long = "sentence")]
         sentence: Option<String>,
@@ -142,10 +146,24 @@ fn main() -> anyhow::Result<()> {
             sentence,
             source,
         }) => {
+            // Stdin is read to its end before the app takes the terminal.
+            let more = if word.as_deref() == Some("-") {
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                    .context("could not read stdin")?;
+                Some(text)
+            } else {
+                None
+            };
             // Check first, so a learn without a terminal saves nothing.
             if !std::io::stdout().is_terminal() {
                 bail!("spell learn needs a terminal: stdout is not a TTY");
             }
+            let word = match (word, more) {
+                (_, Some(text)) => return practise(paths, Start::Learning(text)),
+                (None, None) => return practise(paths, Start::Learning(String::new())),
+                (Some(word), None) => word,
+            };
             let config = config::load(&paths.config_file);
             let mut ledger = open_ledger(&paths, &config)?;
             let (lexicon, _) = open_lexicon(&paths);

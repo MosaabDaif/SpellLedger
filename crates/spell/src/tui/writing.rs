@@ -370,7 +370,7 @@ impl Writing {
 
 /// How many screen cells a character takes, as ratatui draws it: 2 for wide ones (CJK,
 /// most emoji), 0 for combining marks, and 1 for a tab (drawn as a space).
-fn cells(c: char) -> usize {
+pub(super) fn cells(c: char) -> usize {
     if c == '\t' {
         1
     } else {
