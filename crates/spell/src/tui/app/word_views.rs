@@ -7,6 +7,7 @@
 use jiff::Timestamp;
 use ratatui::text::{Line, Span};
 use spell_core::capture::{self, Capture};
+use spell_core::practice::Selection;
 use spell_core::words;
 
 use super::super::help::HelpView;
@@ -173,10 +174,12 @@ impl App {
         }
     }
 
-    /// `:add word | sentence | source`.
-    pub(super) fn add_command(&mut self, args: &str) {
+    /// `:add word | sentence | source`, and `:learn` (the same), which drills the word
+    /// at once.
+    pub(super) fn add_command(&mut self, args: &str, learn: bool) {
         let Some((word, sentence, source)) = capture::parse_add_args(args) else {
-            return self.error("usage: :add <word> [| sentence [| source]]".into());
+            let name = if learn { "learn" } else { "add" };
+            return self.error(format!("usage: :{name} <word> [| sentence [| source]]"));
         };
         let check = capture::check(self.lexicon.as_ref(), &word, self.options.spelling);
         match check.british {
@@ -189,9 +192,16 @@ impl App {
                     british,
                     sentence,
                     source,
+                    learn,
                 });
             }
-            None => self.save_capture(&word, sentence.as_deref(), source.as_deref(), check.known),
+            None => self.save_capture(
+                &word,
+                sentence.as_deref(),
+                source.as_deref(),
+                check.known,
+                learn,
+            ),
         }
     }
 
@@ -210,7 +220,13 @@ impl App {
             _ => return self.info("not saved"),
         };
         let known = capture::check(self.lexicon.as_ref(), &word, self.options.spelling).known;
-        self.save_capture(&word, sentence.as_deref(), pending.source.as_deref(), known);
+        self.save_capture(
+            &word,
+            sentence.as_deref(),
+            pending.source.as_deref(),
+            known,
+            pending.learn,
+        );
     }
 
     fn save_capture(
@@ -219,6 +235,7 @@ impl App {
         sentence: Option<&str>,
         source: Option<&str>,
         known: Option<bool>,
+        learn: bool,
     ) {
         let capture = Capture {
             word,
@@ -239,7 +256,9 @@ impl App {
                     line.push_str(" · ");
                     line.push_str(&note);
                 }
-                if saved.new {
+                if learn {
+                    self.start_practice(Selection::Words(vec![saved.word_id]));
+                } else if saved.new {
                     line.push_str(" · :practice new to study it");
                 }
                 self.info(&line);

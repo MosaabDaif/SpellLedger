@@ -16,7 +16,9 @@ use spell_core::cloze;
 use spell_core::db::SqlResult;
 use spell_core::grade::{self, Rules};
 use spell_core::options as spelling;
-use spell_core::practice::{self, Fill, Mode, Selection, Show, Unrated, card, queue, record};
+use spell_core::practice::{
+    self, Fill, Mode, Selection, Show, Unrated, card, queue, record, sentences,
+};
 use spell_core::scheduler::Scheduler;
 
 use super::super::practice::{Practice, Screen, Shown, rating_of};
@@ -36,7 +38,8 @@ impl App {
         let pack = match &selection {
             Selection::Pack(slug) => Some(slug.clone()),
             Selection::Daily => None,
-            Selection::Captured { .. } => Some("new".to_string()),
+            // A word I just learnt is a capture too.
+            Selection::Captured { .. } | Selection::Words(_) => Some("new".to_string()),
         };
         self.practice = Practice::new(selection);
         match record::start_session(self.ledger.conn(), Timestamp::now(), pack.as_deref()) {
@@ -69,6 +72,14 @@ impl App {
             self.practice.session.seen(),
         );
         match batch {
+            // After the word I asked to learn, the day goes on as usual.
+            Ok(batch)
+                if batch.words.is_empty()
+                    && matches!(self.practice.selection, Selection::Words(_)) =>
+            {
+                self.practice.selection = Selection::Daily;
+                self.next_batch();
+            }
             Ok(batch) => {
                 match batch.fill {
                     Fill::MoreNew => self.info(&format!(
@@ -136,11 +147,14 @@ impl App {
             return Ok(None);
         }
         let mode = show.mode(card::mode_of(conn, show.word_id)?);
+        let hidden = sentences::hidden(conn, show.word_id)?;
+        let sentences = sentences::for_card(&card, self.lexicon.as_ref(), &hidden);
         Ok(Some(Shown {
             card,
             show,
             mode,
             hints: 0,
+            sentences,
         }))
     }
 
@@ -398,6 +412,31 @@ impl App {
         self.refresh_counts();
     }
 
+    /// `gx`: hides the card's sentence for good (in `ledger.db`, so a rebuilt `lex.db`
+    /// can't bring it back) and shows the next one in its place.
+    pub(super) fn hide_sentence(&mut self) {
+        let now = Timestamp::now();
+        let Some(shown) = self.shown_mut() else {
+            return self.error("no word on screen".into());
+        };
+        let Some(text) = shown.sentence().map(str::to_string) else {
+            return self.error("no sentence to hide".into());
+        };
+        let word_id = shown.card.word_id;
+        if let Err(e) = sentences::hide(self.ledger.conn(), word_id, &text, now) {
+            return self.error(format!("could not write the ledger: {e}"));
+        }
+        let Some(shown) = self.shown_mut() else {
+            return;
+        };
+        shown.sentences.retain(|s| *s != text);
+        let left = shown.sentences.len();
+        match left {
+            0 => self.info("sentence hidden · none left for this word"),
+            _ => self.info("sentence hidden · here's the next"),
+        }
+    }
+
     /// `<leader>h`: shows one letter more than the right start I've typed. Hints are
     /// for Recall only: Study shows the word anyway, and the retype must be mine.
     pub(super) fn hint(&mut self) {
@@ -461,7 +500,7 @@ impl App {
         if let Some(pos) = &card.pos {
             lines.push(Line::from(Span::styled(pos.clone(), self.theme.dim)));
         }
-        for text in [card.definition.as_deref(), card.sentence()]
+        for text in [card.definition.as_deref(), shown.sentence()]
             .into_iter()
             .flatten()
         {

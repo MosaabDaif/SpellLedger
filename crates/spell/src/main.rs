@@ -45,6 +45,17 @@ enum Command {
         #[arg(short, long)]
         source: Option<String>,
     },
+    /// Capture a word and drill it now (Study, then Recall), beyond new_per_day; then
+    /// the daily queue.
+    Learn {
+        word: String,
+        /// The sentence I found it in.
+        #[arg(short = 'c', long = "sentence")]
+        sentence: Option<String>,
+        /// Where: a book, a site, a person.
+        #[arg(short, long)]
+        source: Option<String>,
+    },
     /// Practise: the daily queue, one pack, or today's captures.
     Practice {
         /// A pack, such as our-re (see `:help` for the list).
@@ -113,6 +124,28 @@ fn main() -> anyhow::Result<()> {
                 };
                 cli::add(&mut ledger, lexicon.as_ref(), &config.options, capture)
             }
+        }
+        Some(Command::Learn {
+            word,
+            sentence,
+            source,
+        }) => {
+            // Check first, so a learn without a terminal saves nothing.
+            if !std::io::stdout().is_terminal() {
+                bail!("spell learn needs a terminal: stdout is not a TTY");
+            }
+            let config = config::load(&paths.config_file);
+            let mut ledger = open_ledger(&paths, &config)?;
+            let (lexicon, _) = open_lexicon(&paths);
+            let capture = spell_core::capture::Capture {
+                word: &word,
+                sentence: sentence.as_deref(),
+                source: source.as_deref(),
+            };
+            let (word_id, report) =
+                cli::add_one(&mut ledger, lexicon.as_ref(), &config.options, capture)?;
+            drop(ledger);
+            practise(paths, Start::Learn(word_id, report))
         }
         Some(Command::Today { week }) => {
             if !std::io::stdout().is_terminal() {

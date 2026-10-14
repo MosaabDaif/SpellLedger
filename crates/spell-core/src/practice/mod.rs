@@ -10,6 +10,7 @@
 pub mod card;
 pub mod queue;
 pub mod record;
+pub mod sentences;
 pub mod session;
 
 pub use card::{Card, Mode};

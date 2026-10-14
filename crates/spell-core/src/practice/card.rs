@@ -25,6 +25,8 @@ pub struct Card {
     pub example: Option<String>,
     /// The sentence I captured it from, if I did.
     pub captured_sentence: Option<String>,
+    /// Graded reviews so far: which example sentence is shown turns on it.
+    pub reps: u32,
     pub tip: Option<String>,
     pub mnemonic: Option<String>,
     pub tags: Vec<String>,
@@ -42,15 +44,6 @@ impl Card {
         self.syllables.as_deref().unwrap_or(&self.headword)
     }
 
-    /// The sentence the card shows: the one I captured it from, when it can be gapped,
-    /// else the built-in example.
-    pub fn sentence(&self) -> Option<&str> {
-        self.captured_sentence
-            .as_deref()
-            .filter(|s| crate::cloze::cloze(s, &self.headword).is_some())
-            .or(self.example.as_deref())
-    }
-
     /// Due on or before `today`, or never reviewed but put in the queue (a word from
     /// the error log, a new word already shown in Study).
     pub fn is_due(&self, today: Date) -> bool {
@@ -63,7 +56,7 @@ pub fn load(conn: &Connection, word_id: i64) -> rusqlite::Result<Option<Card>> {
         "SELECT w.id, w.headword, w.syllables, w.pos, w.definition, w.example, w.tip,
                 w.mnemonic, w.tags, w.us_form,
                 c.stability, c.difficulty, c.due_day, c.last_review_day, c.suspended,
-                w.captured_sentence
+                w.captured_sentence, c.reps
          FROM words w JOIN cards c ON c.word_id = w.id
          WHERE w.id = ?1",
         [word_id],
@@ -92,6 +85,7 @@ pub fn load(conn: &Connection, word_id: i64) -> rusqlite::Result<Option<Card>> {
                 last_review_day: parse_day(r.get(13)?),
                 suspended: r.get(14)?,
                 captured_sentence: r.get(15)?,
+                reps: r.get(16)?,
             })
         },
     )

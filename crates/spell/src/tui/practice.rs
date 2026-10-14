@@ -59,9 +59,16 @@ pub struct Shown {
     pub mode: Mode,
     /// Characters of the word revealed by hints.
     pub hints: u32,
+    /// Its example sentences, best first (see `spell_core::practice::sentences`).
+    pub sentences: Vec<String>,
 }
 
 impl Shown {
+    /// The sentence shown this time: they take turns, one per review.
+    pub fn sentence(&self) -> Option<&str> {
+        spell_core::practice::sentences::pick(&self.sentences, self.card.reps)
+    }
+
     /// How many letters the hints have revealed (spaces and apostrophes don't count).
     pub fn hint_letters(&self) -> u32 {
         let shown: String = self
@@ -185,7 +192,7 @@ fn look(v: &mut Lines, shown: &Shown) {
     v.text(&pos_definition(card), v.theme.text);
     v.blank();
     tip_and_mnemonic(v, card);
-    if let Some(sentence) = card.sentence() {
+    if let Some(sentence) = shown.sentence() {
         v.blank();
         v.text(sentence, v.theme.text);
     }
@@ -213,7 +220,7 @@ fn answer(v: &mut Lines, shown: &Shown) {
         );
     }
     if shown.mode == Mode::Recall
-        && let Some(sentence) = card
+        && let Some(sentence) = shown
             .sentence()
             .and_then(|s| cloze::cloze(s, &card.headword))
     {

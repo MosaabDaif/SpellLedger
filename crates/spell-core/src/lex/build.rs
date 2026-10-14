@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
 
-use super::{FORMAT, ISE_LIST, IZE_LIST, LexError, SCHEMA, varcon, wordnet};
+use super::{FORMAT, ISE_LIST, IZE_LIST, LexError, SCHEMA, sentences, varcon, wordnet};
 
 /// The source files, as `spell data build <dir>` expects them in the directory.
 #[derive(Clone, Debug)]
@@ -27,6 +27,10 @@ pub struct Sources {
     /// Open English WordNet, unpacked.
     pub wordnet: PathBuf,
     pub hyphenation: PathBuf,
+    /// Optional: Tatoeba's English sentences, one per line.
+    pub tatoeba: PathBuf,
+    /// Optional: Leipzig's English news sentences, one per line.
+    pub leipzig: PathBuf,
 }
 
 /// Each source file: its name in the directory, what it is, where to get it, its
@@ -70,6 +74,23 @@ pub const FILES: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// Optional sources: without them `lex.db` has no example sentences, and captured words
+/// fall back to WordNet's examples.
+pub const OPTIONAL: &[(&str, &str, &str, &str)] = &[
+    (
+        "tatoeba-eng.txt",
+        "Tatoeba's English sentences, one per line: the `eng` lines of sentences.csv, text only",
+        "https://huggingface.co/datasets/loretoparisi/tatoeba-sentences",
+        "CC BY 2.0 FR",
+    ),
+    (
+        "leipzig-eng.txt",
+        "Leipzig English news 2024 (1M), one sentence per line, from its parquet file",
+        "https://huggingface.co/datasets/Texttechnologylab/leipzig-corpora-collection",
+        "CC BY-NC 4.0: never ship it in anything sold",
+    ),
+];
+
 impl Sources {
     /// The files in `dir`, by the names in [`FILES`].
     pub fn in_dir(dir: &Path) -> Sources {
@@ -81,6 +102,8 @@ impl Sources {
             varcon: file(3),
             wordnet: file(4),
             hyphenation: file(5),
+            tatoeba: dir.join(OPTIONAL[0].0),
+            leipzig: dir.join(OPTIONAL[1].0),
         }
     }
 
@@ -103,6 +126,8 @@ pub struct Stats {
     pub variants: usize,
     pub senses: usize,
     pub rewritten: usize,
+    /// Example sentences kept (up to 3 per word).
+    pub sentences: usize,
 }
 
 /// Builds `out` from `sources`. `progress` hears a line per step.
@@ -208,6 +233,38 @@ pub fn build(
             ])?;
         }
         stats.senses = senses.len();
+    }
+
+    // Example sentences, from the corpora that are there (both are optional).
+    let corpora = [
+        (&sources.tatoeba, sentences::Source::Tatoeba),
+        (&sources.leipzig, sentences::Source::Leipzig),
+    ];
+    if corpora.iter().any(|(path, _)| path.exists()) {
+        let british = british_map(&lines, &ise.iter().map(String::as_str).collect());
+        let mut picker = sentences::Picker::new(ise.iter().map(String::as_str));
+        for (path, source) in corpora {
+            if !path.exists() {
+                continue;
+            }
+            progress(&format!("{} sentences", source.name()));
+            for line in read(path)?.lines() {
+                picker.offer(&britishise(line, &british), source);
+            }
+        }
+        let mut insert = tx.prepare(
+            "INSERT INTO sentences (word, rank, score, text, source) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for (word, rank, kept) in picker.into_rows() {
+            insert.execute(params![
+                word,
+                rank as i64,
+                kept.score,
+                kept.text,
+                kept.source.name()
+            ])?;
+            stats.sentences += 1;
+        }
     }
 
     progress("hyphenation patterns");
@@ -342,7 +399,7 @@ impl Sources {
         let write = |p: &Path, text: &str| std::fs::write(p, text).unwrap();
         write(
             &sources.ise_words,
-            "colour\ncolour\norganise\nanalyse\nlearnt\nprogram\nprogramme\nephemeral\noutline\nneighbourhood\npractice\npractise\n",
+            "colour\ncolour\norganise\nanalyse\nlearnt\nprogram\nprogramme\nephemeral\noutline\noutlined\nneighbourhood\npractice\npractise\n",
         );
         write(
             &sources.ize_words,
@@ -385,6 +442,10 @@ impl Sources {
 </Lexicon></LexicalResource>"#,
         );
         write(
+            &sources.tatoeba,
+            "The ephemeral joys of childhood never seem to last for long.\nThey outlined the plan before the meeting started this morning.\nToo short.\n",
+        );
+        write(
             &sources.hyphenation,
             "UTF-8\nLEFTHYPHENMIN 2\nRIGHTHYPHENMIN 3\n1e1p2h\n1em\nem1er\n2l1y\nu1o\n",
         );
@@ -405,7 +466,7 @@ mod tests {
         let out = dir.path().join("data").join("lex.db");
         let mut steps = Vec::new();
         let stats = build(&sources, &out, |s| steps.push(s.to_string())).unwrap();
-        assert_eq!(stats.words, 12, "duplicates kept once; both lists merged");
+        assert_eq!(stats.words, 13, "duplicates kept once; both lists merged");
         assert_eq!(stats.senses, 5);
         assert_eq!(stats.rewritten, 1);
         assert!(steps.iter().any(|s| s.starts_with("WordNet")));
@@ -424,6 +485,25 @@ mod tests {
             lex.sense("outline").unwrap().definition,
             "the colour of a line in the neighbourhood; a computer program",
             "program stays: the British list has it"
+        );
+    }
+
+    #[test]
+    fn sentences_are_found_by_any_form_of_the_word() {
+        let dir = TempDir::new("sentences");
+        let sources = Sources::write_fixtures(dir.path());
+        let out = dir.path().join("lex.db");
+        let stats = build(&sources, &out, |_| {}).unwrap();
+        assert!(stats.sentences >= 2);
+        let lex = Lexicon::open(&out).unwrap();
+        assert_eq!(
+            lex.sentences("ephemeral"),
+            vec!["The ephemeral joys of childhood never seem to last for long.".to_string()]
+        );
+        assert_eq!(
+            lex.sentences("outline").len(),
+            1,
+            "outlined is a form of outline"
         );
     }
 

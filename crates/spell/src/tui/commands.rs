@@ -12,6 +12,7 @@ use std::fmt;
 pub enum Command {
     Practice,
     Add,
+    Learn,
     Test,
     Try,
     Words,
@@ -131,6 +132,15 @@ pub const COMMANDS: &[CommandInfo] = &[
         "<word> [| sentence [| source]]",
         "capture a word, with the sentence I found it in",
         Command::Add,
+        None,
+        Complete::Nothing,
+    ),
+    cmd(
+        "learn",
+        3,
+        "<word> [| sentence [| source]]",
+        "capture a word and drill it now, beyond new_per_day",
+        Command::Learn,
         None,
         Complete::Nothing,
     ),

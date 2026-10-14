@@ -200,6 +200,15 @@ impl HelpDoc {
             HelpLine::Text(
                 "British hyphenation patterns from LibreOffice's dictionaries, MPL-2.0.".into(),
             ),
+            HelpLine::Text(
+                "Example sentences from Tatoeba, https://tatoeba.org, CC BY 2.0 FR, respelt British."
+                    .into(),
+            ),
+            HelpLine::Text(
+                "More from the Leipzig Corpora Collection (English news 2024), \
+                 https://wortschatz.uni-leipzig.de, CC BY-NC 4.0: for non-commercial use only."
+                    .into(),
+            ),
         ]);
         doc
     }

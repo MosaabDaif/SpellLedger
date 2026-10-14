@@ -65,10 +65,24 @@
             hash = "sha256-nKbR3Ldfgi/dZmF/fZ2kgUKs443VRNatXi/soWdK0/4=";
           };
 
+          # Example sentences, pinned by revision, fetched at build time only.
+          # Tatoeba (CC BY 2.0 FR): all languages, one `lang<TAB>text` line each.
+          tatoeba = pkgs.fetchurl {
+            url = "https://huggingface.co/datasets/loretoparisi/tatoeba-sentences/resolve/af87ac826a01c8ce7aaed0015c8710cee48007bc/sentences.csv";
+            hash = "sha256-JPjomq+gQylBeGfxDrTReTOVDnafw1QmgFCmhbVkC/k=";
+          };
+          # Leipzig English news 2024 (CC BY-NC 4.0): non-commercial only, so never
+          # ship this (or a lex.db built with it) in anything sold.
+          leipzig = pkgs.fetchurl {
+            url = "https://huggingface.co/datasets/Texttechnologylab/leipzig-corpora-collection/resolve/a55babd48ff0ddcad904fcdea089fc59f1ef2128/news_2024_1M/eng-00000-of-00001.parquet";
+            hash = "sha256-5PaHlp7CP8UKNPj/ObaFZZdrkRulNuqqQ2URF6GLQGI=";
+          };
+
           # lex.db, the dictionary data, built from its sources by `spell data build`:
           # the British word lists (Hunspell en_GB, expanded with unmunch), VarCon,
-          # WordNet and the British hyphenation patterns. The app opens it read-only.
-          spell-data = pkgs.runCommand "spell-data" { } ''
+          # WordNet, the British hyphenation patterns and the example sentences. The app
+          # opens it read-only. duckdb only reads the parquet file here; the app never uses it.
+          spell-data = pkgs.runCommand "spell-data" { nativeBuildInputs = [ pkgs.duckdb ]; } ''
             export HOME=$TMPDIR
             mkdir in
             ise=${pkgs.hunspellDicts.en_GB-ise}/share/hunspell
@@ -80,6 +94,9 @@
             cp ${pkgs.scowl.src}/varcon/varcon.txt in/
             gunzip -c ${wordnet} > in/english-wordnet-2025.xml
             cp ${pkgs.hyphenDicts.en_GB}/share/hyphen/hyph_en_GB.dic in/
+            awk -F'\t' '$1 == "eng" { print $2 }' ${tatoeba} > in/tatoeba-eng.txt
+            duckdb -list -noheader -c \
+              "select replace(text, chr(10), ' ') from '${leipzig}'" > in/leipzig-eng.txt
             mkdir -p $out
             ${spell}/bin/spell data build in --out $out/lex.db
           '';

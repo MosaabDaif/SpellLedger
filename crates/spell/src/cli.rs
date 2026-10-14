@@ -24,7 +24,7 @@ pub fn add(
     options: &Options,
     capture: Capture,
 ) -> anyhow::Result<()> {
-    println!("{}", add_one(ledger, lex, options, capture)?);
+    println!("{}", add_one(ledger, lex, options, capture)?.1);
     Ok(())
 }
 
@@ -47,7 +47,7 @@ pub fn add_batch(
             source: source.as_deref(),
         };
         match add_one(ledger, lex, options, capture) {
-            Ok(report) => println!("{report}"),
+            Ok((_, report)) => println!("{report}"),
             Err(e) => {
                 eprintln!("line {}: {e:#}", n + 1);
                 failed += 1;
@@ -60,13 +60,14 @@ pub fn add_batch(
     Ok(())
 }
 
-/// Saves one capture and describes what happened in one line.
-fn add_one(
+/// Saves one capture: its word's id, and what happened in one line. `spell learn`
+/// uses it too.
+pub fn add_one(
     ledger: &mut Ledger,
     lex: Option<&Lexicon>,
     options: &Options,
     capture: Capture,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(i64, String)> {
     let check = capture::check(lex, capture.word, options.spelling);
     let word = check.british.as_deref().unwrap_or(capture.word);
     // The sentence says what I typed: respell it so the card can gap the British word.
@@ -91,10 +92,11 @@ fn add_one(
     }
     notes.extend(describe(&saved, check.known, lex.is_some()));
     let verb = if saved.new { "saved" } else { "updated" };
-    Ok(format!(
+    let report = format!(
         "{verb} {}",
         [vec![saved.headword.clone()], notes].concat().join(" · ")
-    ))
+    );
+    Ok((saved.word_id, report))
 }
 
 /// The notes after "saved word": what the dictionary said, and any warnings. Shared
@@ -147,12 +149,14 @@ pub fn data_build(dir: &Path, out: &Path) -> anyhow::Result<()> {
     match result {
         Ok(stats) => {
             println!(
-                "wrote {}: {} words, {} spellings, {} definitions ({} rewritten in British spelling)",
+                "wrote {}: {} words, {} spellings, {} definitions ({} rewritten in British spelling), \
+                 {} example sentences",
                 out.display(),
                 stats.words,
                 stats.variants,
                 stats.senses,
-                stats.rewritten
+                stats.rewritten,
+                stats.sentences
             );
             Ok(())
         }

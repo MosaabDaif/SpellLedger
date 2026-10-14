@@ -86,6 +86,7 @@ pub enum Action {
     Open,
     Add,
     Syllables,
+    HideSentence,
     SwitchSpan,
     Run,
     Left,
@@ -114,7 +115,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, for looking names up.
-    const ALL: [Action; 43] = [
+    const ALL: [Action; 44] = [
         Action::Submit,
         Action::Normal,
         Action::CommandLine,
@@ -134,6 +135,7 @@ impl Action {
         Action::Open,
         Action::Add,
         Action::Syllables,
+        Action::HideSentence,
         Action::SwitchSpan,
         Action::Run,
         Action::Left,
@@ -182,6 +184,7 @@ impl Action {
             Action::Open => "open",
             Action::Add => "add",
             Action::Syllables => "syllables",
+            Action::HideSentence => "hide_sentence",
             Action::SwitchSpan => "switch_span",
             Action::Run => "run",
             Action::Left => "left",
@@ -239,6 +242,7 @@ impl Action {
             Action::Open => "open the word",
             Action::Add => "capture a word (opens :add)",
             Action::Syllables => "write my own split into syllables (a captured word)",
+            Action::HideSentence => "never show this sentence again; show the next one",
             Action::SwitchSpan => "today or this week",
             Action::Run => "run the command or search",
             Action::Left => "cursor left",
@@ -320,6 +324,11 @@ impl Default for Keymap {
             (answer, one(':'), CommandLine),
             (answer, one('?'), Help),
             (answer, one('K'), Define),
+            (
+                answer,
+                vec![Token::Key(Key::plain('g')), Token::Key(Key::plain('x'))],
+                HideSentence,
+            ),
             (answer, leader('h'), Hint),
             (answer, leader('l'), SayWord),
             (answer, leader('s'), SaySentence),
@@ -333,6 +342,11 @@ impl Default for Keymap {
                 card,
                 vec![Token::Key(Key::plain('g')), Token::Key(Key::plain('m'))],
                 Mnemonic,
+            ),
+            (
+                card,
+                vec![Token::Key(Key::plain('g')), Token::Key(Key::plain('x'))],
+                HideSentence,
             ),
             (card, vec![Token::Key(Key::plain('d')); 2], Suspend),
             (card, one('u'), Undo),

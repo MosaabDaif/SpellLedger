@@ -135,6 +135,8 @@ pub enum Start {
     Pack(String),
     /// Today's captures (`spell practice --new`).
     Captures,
+    /// A word `spell learn` just saved, and what saving it said.
+    Learn(i64, String),
 }
 
 /// An `:add` waiting for its y/n.
@@ -143,6 +145,8 @@ pub struct PendingAdd {
     pub british: String,
     pub sentence: Option<String>,
     pub source: Option<String>,
+    /// `:learn`: drill it as soon as it's saved.
+    pub learn: bool,
 }
 
 impl App {
@@ -195,6 +199,10 @@ impl App {
             Start::Daily => app.start_practice(Selection::Daily),
             Start::Pack(slug) => app.practice_command(&slug),
             Start::Captures => app.practice_command("new"),
+            Start::Learn(word_id, report) => {
+                app.start_practice(Selection::Words(vec![word_id]));
+                app.info(&report);
+            }
         }
         if app.practice.session_id.is_none() {
             // `--new` with nothing captured today, or an unknown pack: the daily queue,
@@ -588,6 +596,7 @@ impl App {
             Action::RateEasy => self.rate(4),
             Action::Mnemonic => self.edit_mnemonic(),
             Action::Syllables => self.edit_syllables(),
+            Action::HideSentence => self.hide_sentence(),
             Action::SwitchSpan => self.switch_span(),
             Action::Suspend if self.overlay().is_some() => self.suspend_listed(None),
             Action::Undo if self.overlay().is_some() => self.suspend_listed(Some(false)),
@@ -672,7 +681,8 @@ impl App {
             #[cfg(debug_assertions)]
             Command::Panic => panic!(":panic: testing the terminal restore"),
             Command::Practice => self.practice_command(parsed.args),
-            Command::Add => self.add_command(parsed.args),
+            Command::Add => self.add_command(parsed.args, false),
+            Command::Learn => self.add_command(parsed.args, true),
             Command::Words => self.open_words(),
             Command::Today => self.open_progress(),
             Command::Test

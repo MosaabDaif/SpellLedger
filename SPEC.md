@@ -59,6 +59,7 @@ Principles. When in doubt, choose the smaller thing.
   - spelling variants: VarCon, from `pkgs.scowl.src`;
   - Open English WordNet, fetched with a pinned hash;
   - British hyphenation patterns, `hyphenDicts.en_GB`, for the syllables of captured words.
+  - example sentences: Tatoeba's `sentences.csv` and the Leipzig English news 2024 (1M) parquet file, both from Hugging Face at a pinned revision and hash; `duckdb` reads the parquet file at build time only.
 
   Wrap the default package so `SPELL_DATA_DIR` points at `spell-data`, so that on NixOS everything works with no setup. Nix fetches data at build time; the app itself never downloads anything.
 
@@ -119,6 +120,7 @@ Verify every attribute name with `nix eval --raw nixpkgs#<attr>.name` (`nix sear
 - `<leader>l` says the word aloud; `<leader>s` says the sentence.
 - `<leader>h` hint: shows `hint: outl` above the box, one letter more than the right start I've typed. It never edits the box, and works on Recall cards only. Any hint makes the rating Hard; hints covering half the letters or more make it Again (giving up), with no labels.
 - On the result screen (NORMAL, no box): `Enter` or `n` goes to the next card. `1` to `4` override the FSRS rating (Again / Hard / Good / Easy) and move on; an unrated answer says why. `gm` writes or edits a mnemonic for the word (a command-line prompt: Enter saves, Esc cancels). `dd` suspends the word (a second `dd` brings it back), and `u` undoes that; its re-show in the session is kept. `K` before answering shows the entry with the word hidden.
+- `gx` (on the card, before or after answering) hides the sentence on screen for good and shows the word's next one. Hidden sentences are kept in `ledger.db`, so rebuilding `lex.db` can't bring them back.
 
 ### Lists (words, slips)
 
@@ -127,7 +129,7 @@ Verify every attribute name with `nix eval --raw nixpkgs#<attr>.name` (`nix sear
 ### Command line
 
 - Commands, with Tab completion and history with Up/Down. Command history is kept between sessions, like vim's: the last 200 commands in `$XDG_STATE_HOME/spell-ledger/history`. Commands only, never answers: `:try` lines aren't kept, because their word is my attempt.
-  `:practice [pack|new]` `:add <word> [| sentence [| source]]` `:try <word>` `:words` `:today` `:slips` `:draft [15m] [200w]` `:e <file>` `:w [path]` `:wq` `:x` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
+  `:practice [pack|new]` `:add <word> [| sentence [| source]]` `:learn <word> [| sentence [| source]]` `:try <word>` `:words` `:today` `:slips` `:draft [15m] [200w]` `:e <file>` `:w [path]` `:wq` `:x` `:check` `:plan [start|stop]` `:test` `:listen [file]` `:export csv <path>` `:import csv <path>` `:set <option>=<value>` `:source` `:help` `:q` `:q!`
 - Abbreviations are fixed, vim-style, and declared in the command table (`h[elp]`, `se[t]`, `pr[actice]`, `dr[aft]`, …), so they never change meaning when a milestone adds a command. An exact name always wins, and `:w`, `:wr` and `:write` always save. Commands not built yet say which milestone brings them.
 - Tab completes command names, option names, pack names and file paths. It never completes the word in `:add` or `:try`: that would spell it for me.
 - `:help` (and `?` in NORMAL) opens a scrollable overlay generated from the live keymap and command table, so it never goes out of date.
@@ -213,8 +215,10 @@ This is the heart of the app. Implement it yourself (no crate) and test it thoro
 
 - CLI, which works without the TUI running: `spell add <word> [-c "the sentence I saw it in"] [-s "source"]`. It must finish in under 100 ms. Batch mode: `spell add -` reads `word<TAB>sentence<TAB>source` lines from stdin.
 - In the TUI: `:add word | sentence | source`, or `o` in the words list.
+- **Example sentences.** A card shows its sentences in turn, one per review, so I meet the word in different contexts: my own `-c` sentence always first, then a built-in word's example, then up to 3 chosen from Tatoeba (preferred) and the Leipzig news corpus (a fallback) when `lex.db` is built; WordNet's example only when there's nothing else. Each must contain the word where the card can gap it; a word in a sentence twice is gapped both times. Building scores the corpus sentences: 8–20 words (best near 12), the word not first, small penalties for a name Tatoeba builds sentences around (Tom, Sami, Yanni …), for quoting someone and for digits; no quotation marks or brackets. They are respelt British with VarCon, as WordNet's definitions are. Definitions stay WordNet's.
 - On save, look up offline the definition, the part of speech, the syllables and the British/American variant (see Data), and copy them into the word's row, so the ledger stands on its own if `lex.db` is missing or rebuilt. Syllables come from the British hyphenation patterns, with the patterns' own minimum of 2 letters before a break and 3 after: a 1-letter minimum gave s·erendip·ity and rhyth·m and still not def·i·nite·ly (the patterns give def·in·itely). Built-in words keep their hand-written syllables. If I captured an American spelling, say so in the command line and offer to save the British form instead.
 - `:practice new` in the TUI, or `spell practice --new` in a shell, runs a short session on today's captures: Study first, then Recall with my own captured sentence as the cloze. With none it says `No captures today · :add <word>`. Captures also join the next practice queue automatically, ahead of other new words.
+- `spell learn <word> [-c …] [-s …]` and `:learn` capture the word as `add` does, then drill it at once (Study, then its graded Recall, which is the word's first review), ignoring `new_per_day`; then the daily queue carries on. It counts as a capture.
 - `spell add` never asks: it saves the British form of an American spelling and says so (`saved colour · you typed the US form color`). `:add` asks y/n. A word not in the British list is saved anyway, with a warning to check the spelling.
 
 ## Writing and checking
@@ -293,10 +297,11 @@ Repeat errors for a day = distinct words already in my error log before that day
   - `reviews`: at most one graded review per card per day, with the memory state before and after (the before-state lets a 1–4 override recompute it).
   - `attempts`: target, typed, correct, graded, context (practice / try / write / check / listen / test / seed; the "where", renamed because `where` is a reserved word in SQL), ops (JSON), labels (JSON, stable keys), time.
   - `sessions` (`:test` runs are sessions), `writings` (word and error counts; the text only for drafts and the test, never for checked files), `daily` (dictation counts and seconds per plan block; store counts, not ratios), `plans` and `plan_days`, `test_words` (the 100-word list, picked once and stored), `user_dict`, `meta`.
+  - `hidden_sentences`: the sentences I hid with `gx`, per word.
   - `error_log` is a view, including whether each word is fixed.
   - Every row with a date also stores its local day ('YYYY-MM-DD'), which turns at `day_starts`.
-- `lex.db` holds the dictionary data (word lists, variants, definitions, hyphenation patterns). The app opens it read-only and it can be rebuilt at any time; `user_dict` stays in `ledger.db`.
-- **Dictionary data:** the Nix package builds `lex.db` at build time and `SPELL_DATA_DIR` points at it. Otherwise `spell data build <dir>` builds `$XDG_DATA_HOME/spell-ledger/lex.db` from files I downloaded myself and prints the URLs and licences (Open English WordNet is CC-BY 4.0; SCOWL/VarCon and the Hunspell en_GB dictionaries have their own permissive licences; the hyphenation patterns are MPL-2.0). Nothing imports implicitly, so `spell add` stays fast. Show the attributions in `:help about`.
+- `lex.db` holds the dictionary data (word lists, variants, definitions, hyphenation patterns, example sentences). The app opens it read-only and it can be rebuilt at any time; `user_dict` stays in `ledger.db`.
+- **Dictionary data:** the Nix package builds `lex.db` at build time and `SPELL_DATA_DIR` points at it. Otherwise `spell data build <dir>` builds `$XDG_DATA_HOME/spell-ledger/lex.db` from files I downloaded myself and prints the URLs and licences (Open English WordNet is CC-BY 4.0; SCOWL/VarCon and the Hunspell en_GB dictionaries have their own permissive licences; the hyphenation patterns are MPL-2.0; Tatoeba's sentences are CC BY 2.0 FR; the Leipzig Corpora Collection is CC BY-NC 4.0, non-commercial only, so never ship it, or a `lex.db` built with it, in anything sold). The corpora are fetched at a pinned revision at build time only. Nothing imports implicitly, so `spell add` stays fast. Show the attributions in `:help about`.
 - WordNet's definitions are rewritten into British spelling when `lex.db` is built (VarCon's American → British forms, except spellings the British list also has, so "computer program" stays). With `spelling = "oxford"`, practice accepts VarCon's -ize form of any word, not only pack words.
 - The built-in packs work without this data. `:check`, `spell try` and definitions for captured words need it, and the app says so plainly when it's missing.
 - `:export csv` and `:import csv` (word, definition, sentence, tip). `spell backup` writes a JSON backup.
@@ -348,7 +353,7 @@ Milestones:
 - **M6 Plan and tests:** the optional 14-day plan, `:test` and its report, CSV import/export, backup.
 - **M7 Listening** (optional): the TTS module, Listen card mode, the speak keys, `:listen`, and audio in `:test`.
 
-Don't build these unless I ask: an FSRS optimiser, Anki .apkg export, Wiktionary/IPA import, Kokoro TTS, user-supplied audio files, a Home Manager module, Lua word packs, mouse support, an exam mode (IELTS Task 1/2 timers, letter-by-letter listening), a Neovim plugin, sync between machines.
+Don't build these unless I ask: an FSRS optimiser, Anki .apkg export, Wiktionary/IPA import (measured for example sentences: Tatoeba and Leipzig were usable for 29 and 30 of 30 reading words, Wiktionary for 14, WordNet for 17), Kokoro TTS, user-supplied audio files, a Home Manager module, Lua word packs, mouse support, an exam mode (IELTS Task 1/2 timers, letter-by-letter listening), a Neovim plugin, sync between machines.
 
 Testing: unit-test the alignment, labels, suggestion ranking, FSRS rating mapping, scheduling round-trips, session building (backlog cap and ordering), the tokeniser and code detection, the errors-per-100 maths, the fixed-word rule, and test-list determinism. Snapshot-test the key screens with ratatui's `TestBackend` and `insta`.
 

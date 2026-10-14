@@ -60,7 +60,7 @@ pub fn mask(text: &str, word: &str, with: &str) -> String {
 
 /// The word and its regular forms, lower-case, longest first so "accommodated" wins
 /// over "accommodate".
-fn forms(word: &str) -> Vec<String> {
+pub fn forms(word: &str) -> Vec<String> {
     let w: String = word.chars().map(fold).collect();
     let mut forms = vec![
         format!("{w}s"),
@@ -215,6 +215,14 @@ mod tests {
             "an ____ shape; ____ of hills"
         );
         assert_eq!(mask_stem("nothing here", "outline"), "nothing here");
+    }
+
+    #[test]
+    fn every_occurrence_is_gapped() {
+        assert_eq!(
+            cloze("An ephemeral fame is an Ephemeral thing.", "ephemeral").unwrap(),
+            "An _________ fame is an _________ thing."
+        );
     }
 
     #[test]

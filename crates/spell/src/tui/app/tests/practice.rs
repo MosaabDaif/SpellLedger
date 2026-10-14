@@ -544,3 +544,36 @@ fn a_long_summary_keeps_its_footer_at_the_minimum_size() {
     assert!(text[9].contains("… and 7 more"), "{text:#?}");
     assert!(text[11].starts_with("Enter: keep going"));
 }
+
+#[test]
+fn learn_drills_the_word_now_beyond_new_per_day_then_the_day_goes_on() {
+    let mut app = app();
+    command(&mut app, "set new_per_day=0");
+    command(
+        &mut app,
+        "learn serendipity | Finding it was pure serendipity.",
+    );
+    assert!(matches!(app.practice.selection, Selection::Words(_)));
+    assert_eq!(word(&app), "serendipity");
+    assert!(
+        matches!(app.practice.screen, Screen::Look(_)),
+        "Study first"
+    );
+    // Study, then its graded Recall: the word's first review.
+    for _ in 0..6 {
+        if matches!(app.practice.screen, Screen::Summary { .. }) {
+            break;
+        }
+        play_right(&mut app);
+    }
+    assert!(matches!(app.practice.screen, Screen::Summary { .. }));
+    let graded = count(
+        &app,
+        "SELECT count(*) FROM reviews r JOIN words w ON w.id = r.word_id
+         WHERE w.headword = 'serendipity'",
+    );
+    assert_eq!(graded, 1);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.practice.selection, Selection::Daily);
+    assert_eq!(word(&app), "outline", "the daily queue, due words first");
+}

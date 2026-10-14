@@ -40,6 +40,8 @@ pub enum Selection {
     /// The words I captured in a time span, oldest first: `:practice new` passes
     /// today's bounds. Not limited by `new_per_day`.
     Captured { from: i64, to: i64 },
+    /// Just these words, now: `spell learn`. Not limited by `new_per_day`.
+    Words(Vec<i64>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +103,17 @@ pub fn build(
                 fill: Fill::Normal,
             });
         }
+        Selection::Words(ids) => {
+            return Ok(Batch {
+                words: ids
+                    .iter()
+                    .copied()
+                    .filter(|id| !seen.contains(id))
+                    .take(size)
+                    .collect(),
+                fill: Fill::Normal,
+            });
+        }
     };
     let all = candidates(conn, today, pack)?;
     let mut cards: Vec<&Candidate> = all.iter().filter(|c| !seen.contains(&c.word_id)).collect();
@@ -118,7 +131,7 @@ pub fn build(
         .collect();
     let new_allowed = match selection {
         Selection::Daily => new_left(conn, today, limits.new_per_day)?,
-        Selection::Pack(_) | Selection::Captured { .. } => size,
+        Selection::Pack(_) | Selection::Captured { .. } | Selection::Words(_) => size,
     };
     let room = size.saturating_sub(words.len()).min(new_allowed);
     let unseen_new: Vec<i64> = new_words(conn, pack)?
@@ -129,7 +142,7 @@ pub fn build(
 
     match selection {
         // A pack drill fills up with the pack's other words, weakest first.
-        Selection::Pack(_) | Selection::Captured { .. } => {
+        Selection::Pack(_) | Selection::Captured { .. } | Selection::Words(_) => {
             let room = size.saturating_sub(words.len());
             words.extend(
                 cards

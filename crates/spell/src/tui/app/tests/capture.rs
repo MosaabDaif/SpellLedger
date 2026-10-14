@@ -22,7 +22,7 @@ impl Drop for TempDir {
     }
 }
 
-/// A tiny dictionary: colour/color, ephemeral with a definition.
+/// A tiny dictionary: colour/color, ephemeral with a definition and two sentences.
 fn lexicon(dir: &TempDir) -> Lexicon {
     let sources = Sources::in_dir(&dir.0);
     let write = |p: &std::path::Path, text: &str| std::fs::write(p, text).unwrap();
@@ -38,6 +38,10 @@ fn lexicon(dir: &TempDir) -> Lexicon {
   <Synset id="y"><Definition>lasting a very short time</Definition></Synset>
   <Synset id="z"><Definition>a visual attribute of things</Definition></Synset>
 </Lexicon></LexicalResource>"#,
+    );
+    write(
+        &sources.tatoeba,
+        "The ephemeral joys of childhood never seem to last for long.\nSome insects lead an ephemeral life of only a single day.\n",
     );
     write(
         &sources.hyphenation,
@@ -138,7 +142,7 @@ fn practice_new_drills_todays_captures() {
         "a new word starts in Study"
     );
     assert_eq!(
-        shown.card.sentence(),
+        shown.sentence(),
         Some("Fame is ephemeral."),
         "my own sentence"
     );
@@ -332,4 +336,31 @@ fn gs_writes_my_own_split_for_a_captured_word_only() {
             "built-in words keep their hand-written split".into()
         ))
     );
+}
+
+#[test]
+fn gx_hides_the_sentence_for_good_and_shows_the_next() {
+    let dir = TempDir::new("gx");
+    let mut app = app_with_lexicon(&dir);
+    command(&mut app, "add ephemeral | Fame is ephemeral.");
+    command(&mut app, "practice new");
+    let shown = app.shown().unwrap();
+    assert_eq!(shown.sentences.len(), 3, "mine, then two from Tatoeba");
+    assert_eq!(shown.sentence(), Some("Fame is ephemeral."), "mine first");
+
+    type_text(&mut app, "gx");
+    assert_eq!(info(&app), "sentence hidden · here's the next");
+    let shown = app.shown().unwrap();
+    let next = shown.sentence().unwrap().to_string();
+    assert!(
+        next.contains("ephemeral") && next != "Fame is ephemeral.",
+        "{next}"
+    );
+    assert_eq!(shown.sentences.len(), 2);
+
+    // Gone for good: the card comes back without it.
+    command(&mut app, "practice new");
+    let shown = app.shown().unwrap();
+    assert_eq!(shown.sentence(), Some(next.as_str()));
+    assert!(!shown.sentences.iter().any(|s| s == "Fame is ephemeral."));
 }

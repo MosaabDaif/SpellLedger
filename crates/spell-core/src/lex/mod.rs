@@ -10,6 +10,7 @@
 //! - [`Lexicon`] answers questions about a word.
 
 pub mod build;
+pub mod sentences;
 pub mod varcon;
 pub mod wordnet;
 
@@ -23,7 +24,7 @@ use crate::options::Spelling;
 use varcon::Mark;
 
 /// Bumped when the tables change, so an old `lex.db` asks to be rebuilt.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// The tables. Word-list membership is a bit set: 1 for the -ise list, 2 for -ize.
 const SCHEMA: &str = "
@@ -48,6 +49,16 @@ CREATE TABLE senses (
     example    TEXT
 );
 CREATE INDEX senses_key ON senses(key, rank);
+-- Up to 3 example sentences per word of the British list (the word as it appears:
+-- organised and organise are separate), lowest score best.
+CREATE TABLE sentences (
+    word   TEXT    NOT NULL,
+    rank   INTEGER NOT NULL,
+    score  INTEGER NOT NULL,
+    text   TEXT    NOT NULL,
+    source TEXT    NOT NULL CHECK (source IN ('tatoeba', 'leipzig'))
+);
+CREATE INDEX sentences_word ON sentences(word, score);
 ";
 
 const ISE_LIST: i64 = 1;
@@ -193,6 +204,28 @@ impl Lexicon {
             definition: crate::cloze::mask_stem(&s.definition, word),
             ..s
         })
+    }
+
+    /// Up to 3 example sentences for the word or its regular forms (organise,
+    /// organised …), best first: Tatoeba before Leipzig. Already respelt British.
+    pub fn sentences(&self, word: &str) -> Vec<String> {
+        let forms = crate::cloze::forms(word);
+        let marks = vec!["?"; forms.len()].join(", ");
+        let sql = format!(
+            "SELECT text FROM sentences WHERE word IN ({marks}) ORDER BY score, rank LIMIT 9"
+        );
+        let Ok(mut stmt) = self.conn.prepare(&sql) else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = Vec::new();
+        if let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(forms.iter()), |r| r.get(0)) {
+            for text in rows.flatten() {
+                if !out.contains(&text) && out.len() < sentences::PER_WORD {
+                    out.push(text);
+                }
+            }
+        }
+        out
     }
 
     /// The British spelling, when `word` is an American one where British English has
