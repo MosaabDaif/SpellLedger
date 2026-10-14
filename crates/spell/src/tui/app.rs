@@ -7,7 +7,8 @@
 //! 1. the app keymap ([`Keymap`]): bindings and `init.lua` mappings, which may wait
 //!    `timeoutlen` for the rest of a sequence (`<leader>h`, `jk`);
 //! 2. the prompt or the help page, when one is open;
-//! 3. the answer box's [`Editor`], which gets every key the keymap doesn't claim.
+//! 3. the active [`Editor`] (the writing editor when it's open, else the answer box),
+//!    which gets every key the keymap doesn't claim.
 //!
 //! Practice screens without a box (Study before covering, the result, the summary)
 //! take NORMAL keys from the `Card` context instead of the editor. The practice flow
@@ -39,11 +40,13 @@ use super::prompt::{History, Prompt, PromptKind};
 use super::statusline::{self, Status};
 use super::theme::Theme;
 use super::words::WordsList;
+use super::writing::Writing;
 use crate::config::{self, Config};
 use crate::editor::{EditMode, Editor};
 use spell_core::lex::Lexicon;
 use spell_core::progress::Progress;
 use spell_core::words::Details;
+use writing_view::{Choice, Correcting};
 
 /// The smallest screen the layout is designed for.
 pub const MIN_WIDTH: u16 = 60;
@@ -112,6 +115,16 @@ pub struct App {
     confirm: Option<PendingAdd>,
     /// `K`'s entry, drawn over the card. Any key closes it.
     popup: Option<Vec<Line<'static>>>,
+    /// A numbered list waiting for a number (`z=`, `:try`): any other key closes it.
+    choice: Option<Choice>,
+    /// The writing editor (`:draft`, `:e`, `spell check`), over practice.
+    writing: Option<Writing>,
+    /// `zw`: the word being logged, waiting for its right form on the command line.
+    correcting: Option<Correcting>,
+    /// Started by `spell try`: the app quits once the try is done.
+    try_quits: bool,
+    /// What `spell try` prints when the app has closed.
+    farewell: Option<String>,
     quit: bool,
 }
 
@@ -137,6 +150,13 @@ pub enum Start {
     Captures,
     /// A word `spell learn` just saved, and what saving it said.
     Learn(i64, String),
+    /// `spell check <file>` (or `-`: no path): the text, checked.
+    Check {
+        path: Option<std::path::PathBuf>,
+        text: String,
+    },
+    /// `spell try <word>`.
+    Try(String),
 }
 
 /// An `:add` waiting for its y/n.
@@ -191,6 +211,11 @@ impl App {
             progress: None,
             confirm: None,
             popup: None,
+            choice: None,
+            writing: None,
+            correcting: None,
+            try_quits: false,
+            farewell: None,
             quit: false,
         };
         app.load_mappings();
@@ -202,6 +227,23 @@ impl App {
             Start::Learn(word_id, report) => {
                 app.start_practice(Selection::Words(vec![word_id]));
                 app.info(&report);
+            }
+            Start::Check { path, text } => {
+                app.start_practice(Selection::Daily);
+                app.open_text(path, &text, true);
+            }
+            Start::Try(word) => {
+                app.start_practice(Selection::Daily);
+                app.try_quits = true;
+                app.try_command(&word);
+                // Nothing to show (no dictionary data): say why in the shell, and go.
+                if app.choice.is_none() {
+                    app.farewell = app.message.as_ref().map(|m| match m {
+                        Message::Info(text) => text.clone(),
+                        Message::Error(text) => format!("E: {text}"),
+                    });
+                    app.quit = true;
+                }
             }
         }
         if app.practice.session_id.is_none() {
@@ -250,17 +292,33 @@ impl App {
         self.quit
     }
 
+    /// A line for the shell once the app has closed (`spell try`).
+    pub fn farewell(&self) -> Option<&str> {
+        self.farewell.as_deref()
+    }
+
+    /// How often to redraw with no keys coming in: every second while a draft's
+    /// timer is showing.
+    pub fn redraw_every(&self) -> Option<Duration> {
+        self.writing
+            .as_ref()
+            .filter(|w| matches!(&w.source, super::writing::Source::Draft { targets, .. } if targets.secs.is_some()))
+            .map(|_| Duration::from_secs(1))
+    }
+
     /// The mode the statusline shows.
     pub fn mode(&self) -> Mode {
         match (&self.prompt, &self.help) {
             (Some(p), _) if p.kind == PromptKind::Search => Mode::Search,
             (Some(_), _) => Mode::Command,
             (None, Some(_)) => Mode::Normal,
-            (None, None) if self.overlay().is_some() || !self.practice.has_box() => Mode::Normal,
-            (None, None) => match self.editor.mode() {
+            (None, None) if self.overlay().is_some() || !self.has_editor() => Mode::Normal,
+            (None, None) => match self.ed().mode() {
                 EditMode::Normal => Mode::Normal,
                 EditMode::Insert => Mode::Insert,
                 EditMode::Replace => Mode::Replace,
+                EditMode::Visual => Mode::Visual,
+                EditMode::VisualLine => Mode::VisualLine,
             },
         }
     }
@@ -268,9 +326,9 @@ impl App {
     /// The cursor shape for the current mode, or `None` when no cursor is shown.
     pub fn cursor_shape(&self) -> Option<CursorShape> {
         match self.mode() {
-            Mode::Normal if self.overlay().is_some() || !self.practice.has_box() => None,
+            Mode::Normal if self.overlay().is_some() || !self.has_editor() => None,
             // `r` waiting for its letter looks like REPLACE, as in vim.
-            Mode::Normal if self.editor.awaiting_replacement() => Some(CursorShape::Underline),
+            Mode::Normal if self.ed().awaiting_replacement() => Some(CursorShape::Underline),
             mode => Some(mode.cursor_shape()),
         }
     }
@@ -290,9 +348,14 @@ impl App {
                 self.handle_key_at(key, Instant::now())
             }
             // Answers are typed, never pasted, so a paste only reaches the command line
-            // (its first line: Enter would run it).
+            // (its first line: Enter would run it) and the writing editor, while typing.
             Event::Paste(text) => {
-                if let Some(prompt) = &mut self.prompt {
+                if self.prompt.is_none()
+                    && self.overlay().is_none()
+                    && let Some(writing) = &mut self.writing
+                {
+                    writing.editor.paste(&text);
+                } else if let Some(prompt) = &mut self.prompt {
                     text.lines()
                         .next()
                         .unwrap_or_default()
@@ -329,6 +392,10 @@ impl App {
         if self.popup.take().is_some() {
             return;
         }
+        // A numbered list: a number picks, anything else closes it.
+        if let Some(choice) = self.choice.take() {
+            return self.pick(choice, key);
+        }
         // `:add color` asked y/n: this key is the answer.
         if let Some(pending) = self.confirm.take() {
             return self.confirm_add(pending, key);
@@ -337,10 +404,10 @@ impl App {
             self.prompt_key(key);
         } else if let Some(context) = self.overlay() {
             self.normal_key(key, context, now);
-        } else if !self.practice.has_box() {
+        } else if !self.has_editor() {
             self.normal_key(key, Context::Card, now);
-        } else if self.editor.mode() == EditMode::Normal {
-            self.normal_key(key, Context::Answer, now);
+        } else if !self.ed().mode().is_typing() {
+            self.normal_key(key, self.editor_contexts().0, now);
         } else {
             self.typing_key(key, now);
         }
@@ -355,8 +422,8 @@ impl App {
         self.pending_since = None;
         if self.prompt.is_none()
             && self.overlay().is_none()
-            && self.practice.has_box()
-            && self.editor.mode() != EditMode::Normal
+            && self.has_editor()
+            && self.ed().mode().is_typing()
         {
             // Typing: the keys are already in the box.
             self.pending.clear();
@@ -397,10 +464,10 @@ impl App {
     fn normal_context(&self) -> Context {
         if let Some(context) = self.overlay() {
             context
-        } else if !self.practice.has_box() {
+        } else if !self.has_editor() {
             Context::Card
         } else {
-            Context::Answer
+            self.editor_contexts().0
         }
     }
 
@@ -408,16 +475,17 @@ impl App {
     fn normal_key(&mut self, key: Key, context: Context, now: Instant) {
         // Halfway through an editor command (`d`, `f`, `r`), every key is the
         // editor's: `f<Space>` finds a space, it doesn't start a <leader> mapping.
-        if context == Context::Answer
+        if matches!(context, Context::Answer | Context::Writing)
             && self.pending.is_empty()
-            && !self.editor.pending_keys().is_empty()
+            && !self.ed().pending_keys().is_empty()
         {
-            // Except Enter: it always submits, so it drops the half-typed command.
-            if key != Key::code(KeyCode::Enter) {
-                self.editor.handle(key);
+            // Except Enter in the answer box: it always submits, so it drops the
+            // half-typed command.
+            if context == Context::Writing || key != Key::code(KeyCode::Enter) {
+                self.ed_mut().handle(key);
                 return;
             }
-            self.editor.cancel_pending();
+            self.ed_mut().cancel_pending();
         }
         self.pending.push(key);
         match self
@@ -427,7 +495,7 @@ impl App {
             Lookup::Found(action) => {
                 self.pending.clear();
                 self.pending_since = None;
-                self.editor.cancel_pending();
+                self.ed_mut().cancel_pending();
                 self.run(action);
             }
             Lookup::Pending { .. } => self.pending_since = Some(now),
@@ -448,9 +516,9 @@ impl App {
     fn flush_to_editor(&mut self, context: Context) {
         self.pending_since = None;
         let keys = std::mem::take(&mut self.pending);
-        if context == Context::Answer {
+        if matches!(context, Context::Answer | Context::Writing) {
             for key in keys {
-                self.editor.handle(key);
+                self.ed_mut().handle(key);
             }
         }
     }
@@ -460,12 +528,12 @@ impl App {
         self.pending.push(key);
         match self
             .keymap
-            .lookup(Context::Typing, &self.pending, self.options.leader)
+            .lookup(self.editor_contexts().1, &self.pending, self.options.leader)
         {
             Lookup::Found(action) => {
                 // Take back what the mapping's first keys typed (the `j` of `jk`).
                 for _ in 0..self.pending_typed {
-                    self.editor.handle(Key::code(KeyCode::Backspace));
+                    self.ed_mut().handle(Key::code(KeyCode::Backspace));
                 }
                 self.pending.clear();
                 self.pending_typed = 0;
@@ -475,9 +543,9 @@ impl App {
             Lookup::Pending { .. } => {
                 // Type it now, so typing never lags; undo it if the mapping completes.
                 // Counted by how far the cursor moved, which is right in REPLACE too.
-                let before = self.editor.cursor().col;
-                self.editor.handle(key);
-                self.pending_typed += self.editor.cursor().col.saturating_sub(before);
+                let before = self.ed().cursor().col;
+                self.ed_mut().handle(key);
+                self.pending_typed += self.ed().cursor().col.saturating_sub(before);
                 self.pending_since = Some(now);
             }
             Lookup::NotFound => {
@@ -489,7 +557,7 @@ impl App {
                     // The earlier keys stay typed; this one may start a mapping itself.
                     self.typing_key(key, now);
                 } else {
-                    self.editor.handle(key);
+                    self.ed_mut().handle(key);
                 }
             }
         }
@@ -519,8 +587,9 @@ impl App {
             // Esc (and Ctrl-[) always end in NORMAL, wherever they're pressed.
             Action::Normal => {
                 self.prompt = None;
+                self.correcting = None;
                 self.help = None;
-                self.editor.escape();
+                self.ed_mut().escape();
             }
             Action::CommandLine => self.open_prompt(PromptKind::Command),
             Action::Search => self.open_prompt(PromptKind::Search),
@@ -543,6 +612,7 @@ impl App {
                     PromptKind::Search => self.search(text.clone()),
                     PromptKind::Mnemonic => return self.save_mnemonic(&text),
                     PromptKind::Syllables => return self.save_syllables(&text),
+                    PromptKind::Correction => return self.log_correction(&text),
                 }
                 // After running it, so a failed save isn't hidden by the command's message.
                 self.remember(prompt.kind, &text);
@@ -597,6 +667,11 @@ impl App {
             Action::Mnemonic => self.edit_mnemonic(),
             Action::Syllables => self.edit_syllables(),
             Action::HideSentence => self.hide_sentence(),
+            Action::NextFlag => self.jump_to_flag(true),
+            Action::PrevFlag => self.jump_to_flag(false),
+            Action::Suggest => self.suggest_here(),
+            Action::GoodWord => self.good_word(),
+            Action::WrongWord => self.wrong_word(),
             Action::SwitchSpan => self.switch_span(),
             Action::Suspend if self.overlay().is_some() => self.suspend_listed(None),
             Action::Undo if self.overlay().is_some() => self.suspend_listed(Some(false)),
@@ -632,9 +707,40 @@ impl App {
     }
 
     /// Quits: the session's end is recorded; every answer is already saved.
+    /// Quits. Unsaved changes to a file stop it (`:q!` discards them, through
+    /// [`App::quit_writing`]); a draft is saved in the ledger first.
     fn quit_app(&mut self) {
+        if self.writing.is_some() && !self.close_writing(false) {
+            return;
+        }
         self.end_session();
         self.quit = true;
+    }
+
+    /// The editor keys go to: the writing editor when it's open, else the answer box.
+    fn ed(&self) -> &Editor {
+        self.writing.as_ref().map_or(&self.editor, |w| &w.editor)
+    }
+
+    fn ed_mut(&mut self) -> &mut Editor {
+        match &mut self.writing {
+            Some(writing) => &mut writing.editor,
+            None => &mut self.editor,
+        }
+    }
+
+    /// An editor is on screen: the writing editor, or practice's answer box.
+    fn has_editor(&self) -> bool {
+        self.writing.is_some() || self.practice.has_box()
+    }
+
+    /// The active editor's contexts: (NORMAL, typing).
+    fn editor_contexts(&self) -> (Context, Context) {
+        if self.writing.is_some() {
+            (Context::Writing, Context::WritingTyping)
+        } else {
+            (Context::Answer, Context::Typing)
+        }
     }
 
     fn calendar(&self) -> Calendar {
@@ -657,21 +763,26 @@ impl App {
         };
         let info = parsed.info;
         match info.command {
-            // :q closes the view on top first, as in vim (where help is a window).
-            // Nothing can be edited and saved yet, so :wq and :x just close too.
+            // :q closes the view on top first, as in vim (where help is a window): help,
+            // the progress view, a word, the list, then the writing editor.
             Command::Quit | Command::WriteQuit | Command::Exit => {
-                // The view on top first: help, then a word, then the list.
-                if self.help.take().is_none()
-                    && self.progress.take().is_none()
-                    && self.word.take().is_none()
-                    && self.words.take().is_none()
+                if self.help.take().is_some()
+                    || self.progress.take().is_some()
+                    || self.word.take().is_some()
+                    || self.words.take().is_some()
                 {
-                    self.quit_app();
+                    return;
                 }
+                if self.writing.is_some() {
+                    return self.quit_writing(info.command, parsed.bang);
+                }
+                self.quit_app();
             }
-            Command::Write => {
-                self.error("nothing to write here (drafts and :e arrive in M4)".into())
-            }
+            Command::Write => self.write_command(parsed.args, parsed.bang),
+            Command::Draft => self.draft_command(parsed.args),
+            Command::Edit => self.edit_command(parsed.args, parsed.bang),
+            Command::Check => self.check_command(),
+            Command::Try => self.try_command(parsed.args),
             Command::Help => {
                 let topic = Some(parsed.args).filter(|t| !t.is_empty());
                 self.open_help(topic);
@@ -686,11 +797,7 @@ impl App {
             Command::Words => self.open_words(),
             Command::Today => self.open_progress(),
             Command::Test
-            | Command::Try
             | Command::Slips
-            | Command::Draft
-            | Command::Edit
-            | Command::Check
             | Command::Plan
             | Command::Listen
             | Command::Export
@@ -877,10 +984,14 @@ impl App {
                 frame.render_widget(Paragraph::new(lines).style(self.theme.text), column);
             }
             (None, None, Some(list)) => list.render(column, frame.buffer_mut(), &self.theme, today),
+            (None, None, None) if self.writing.is_some() => self.draw_writing(frame, column),
             (None, None, None) => self.draw_practice(frame, column),
         }
         if let Some(popup) = &self.popup {
-            self.draw_popup(frame, column, popup);
+            self.draw_popup(frame, column, popup, " K · any key closes ");
+        }
+        if let Some(choice) = &self.choice {
+            self.draw_popup(frame, column, &choice.lines, choice.title);
         }
         statusline::render(&self.status(), &self.theme, status_row, frame.buffer_mut());
         self.draw_command_line(frame, command_row);
@@ -927,6 +1038,7 @@ impl App {
         if let Some(row) = view.box_row
             && self.prompt.is_none()
             && self.popup.is_none()
+            && self.choice.is_none()
         {
             let before: String = text.chars().take(self.editor.cursor().col).collect();
             let x = column.x + 1 + Line::from(before).width() as u16;
@@ -936,7 +1048,7 @@ impl App {
     }
 
     /// `K`'s entry, in a box over the card.
-    fn draw_popup(&self, frame: &mut Frame, column: Rect, lines: &[Line<'static>]) {
+    fn draw_popup(&self, frame: &mut Frame, column: Rect, lines: &[Line<'static>], title: &str) {
         let height = (lines.len() as u16 + 2).min(column.height);
         let area = Rect { height, ..column };
         frame.render_widget(Clear, area);
@@ -947,7 +1059,7 @@ impl App {
                 .block(
                     Block::new()
                         .borders(Borders::ALL)
-                        .title(" K · any key closes ")
+                        .title(title.to_string())
                         .style(self.theme.text),
                 ),
             area,
@@ -995,15 +1107,18 @@ impl App {
 
     fn status(&self) -> Status {
         let (view, position) = match (&self.help, &self.word, &self.words) {
-            (Some(help), _, _) => ("help", Some(help.position())),
-            (None, _, _) if self.progress.is_some() => ("today", None),
-            (None, Some(_), _) => ("word", None),
-            (None, None, Some(list)) => ("words", Some(list.position())),
-            (None, None, None) => ("practice", Some(self.practice.session.position())),
+            (Some(help), _, _) => ("help".into(), Some(help.position())),
+            (None, _, _) if self.progress.is_some() => ("today".into(), None),
+            (None, Some(_), _) => ("word".into(), None),
+            (None, None, Some(list)) => ("words".into(), Some(list.position())),
+            (None, None, None) => match &self.writing {
+                Some(writing) => (self.writing_status(writing), Some(writing.position())),
+                None => ("practice".into(), Some(self.practice.session.position())),
+            },
         };
         // vim's showcmd: a pending mapping, or the editor command being typed.
         let pending = keys::display_sequence(&self.pending)
-            + &keys::display_sequence(self.editor.pending_keys());
+            + &keys::display_sequence(self.ed().pending_keys());
         Status {
             mode: self.mode(),
             view,
@@ -1064,7 +1179,9 @@ fn config_message(config: &Config) -> Option<Message> {
 
 mod flow;
 mod progress_view;
+mod try_view;
 mod word_views;
+mod writing_view;
 
 #[cfg(test)]
 mod tests;

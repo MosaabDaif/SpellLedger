@@ -159,7 +159,7 @@ pub const COMMANDS: &[CommandInfo] = &[
         "<word>",
         "is this spelling right?",
         Command::Try,
-        Some("M4"),
+        None,
         Complete::Nothing,
     ),
     cmd(
@@ -195,18 +195,20 @@ pub const COMMANDS: &[CommandInfo] = &[
         "[15m] [200w]",
         "write freely, then check it",
         Command::Draft,
-        Some("M4"),
+        None,
         Complete::Nothing,
     ),
-    cmd(
-        "edit",
-        1,
-        "<file>",
-        "open a file in the check editor",
-        Command::Edit,
-        Some("M4"),
-        Complete::Paths,
-    ),
+    CommandInfo {
+        args: "<file>",
+        complete: Complete::Paths,
+        ..cmd_bang(
+            "edit",
+            1,
+            "",
+            "open a file in the writing editor, checked (:e! drops unsaved changes)",
+            Command::Edit,
+        )
+    },
     CommandInfo {
         args: "[path]",
         complete: Complete::Paths,
@@ -226,7 +228,7 @@ pub const COMMANDS: &[CommandInfo] = &[
         "",
         "run the check pass on the text being edited",
         Command::Check,
-        Some("M4"),
+        None,
         Complete::Nothing,
     ),
     cmd(

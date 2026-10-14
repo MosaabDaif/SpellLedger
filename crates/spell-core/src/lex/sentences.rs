@@ -163,7 +163,7 @@ fn base_score(s: &str, tokens: &[&str]) -> i32 {
 }
 
 /// Words: runs of letters and inner apostrophes.
-fn tokens(s: &str) -> Vec<&str> {
+pub(crate) fn tokens(s: &str) -> Vec<&str> {
     s.split(|c: char| !(c.is_alphabetic() || c == '\'' || c == '’'))
         .map(|t| t.trim_matches(['\'', '’']))
         .filter(|t| !t.is_empty())

@@ -12,6 +12,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/002_hints.sql"),
     include_str!("migrations/003_last_wrong.sql"),
     include_str!("migrations/004_hidden_sentences.sql"),
+    include_str!("migrations/005_writing_hash.sql"),
+    include_str!("migrations/006_writing_end_hash.sql"),
 ];
 
 /// The schema version this build of the app writes.

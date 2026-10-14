@@ -24,12 +24,18 @@ use crate::options::Spelling;
 use varcon::Mark;
 
 /// Bumped when the tables change, so an old `lex.db` asks to be rebuilt.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 
 /// The tables. Word-list membership is a bit set: 1 for the -ise list, 2 for -ize.
 const SCHEMA: &str = "
 CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
-CREATE TABLE words (word TEXT PRIMARY KEY, lists INTEGER NOT NULL) WITHOUT ROWID;
+-- freq: how often the word (in lower case) occurs in the sentence corpora, for
+-- ranking suggestions; 0 without them.
+CREATE TABLE words (
+    word  TEXT    PRIMARY KEY,
+    lists INTEGER NOT NULL,
+    freq  INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
 CREATE TABLE rep (pattern TEXT NOT NULL, replacement TEXT NOT NULL);
 CREATE TABLE variants (
     line     INTEGER NOT NULL,
@@ -97,6 +103,9 @@ pub struct Sense {
 pub struct Lexicon {
     conn: Connection,
     patterns: OnceCell<Option<Patterns>>,
+    /// Every word of each spelling's list with its frequency, loaded on first use
+    /// (suggestions scan them all).
+    words: OnceCell<Vec<(String, u32, i64)>>,
 }
 
 impl Lexicon {
@@ -123,6 +132,7 @@ impl Lexicon {
         Ok(Lexicon {
             conn,
             patterns: OnceCell::new(),
+            words: OnceCell::new(),
         })
     }
 
@@ -153,6 +163,51 @@ impl Lexicon {
                 .unwrap_or(false)
         };
         lookup(word) || lookup(&lower_first(word))
+    }
+
+    /// Every word of the list for this spelling, with how often it occurs in the
+    /// corpora. Loaded once (about 110,000 words).
+    pub fn all_words(&self, spelling: Spelling) -> impl Iterator<Item = (&str, u32)> {
+        let lists = match spelling {
+            Spelling::Ise => ISE_LIST,
+            Spelling::Oxford => ISE_LIST | IZE_LIST,
+        };
+        let words = self.words.get_or_init(|| {
+            let Ok(mut stmt) = self.conn.prepare("SELECT word, freq, lists FROM words") else {
+                return Vec::new();
+            };
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map(|rows| rows.flatten().collect())
+                .unwrap_or_default()
+        });
+        words
+            .iter()
+            .filter(move |(_, _, l)| l & lists != 0)
+            .map(|(w, f, _)| (w.as_str(), *f))
+    }
+
+    /// How often the word occurs in the sentence corpora (in lower case); 0 if never,
+    /// or if it's not in the list.
+    pub fn freq(&self, word: &str) -> u32 {
+        self.conn
+            .query_row("SELECT freq FROM words WHERE word = ?1", [word], |r| {
+                r.get(0)
+            })
+            .unwrap_or(0)
+    }
+
+    /// Hunspell's REP table: common misspellings as (wrong, right) pieces, `_` for
+    /// a space (`alot` → `a_lot`).
+    pub fn rep(&self) -> Vec<(String, String)> {
+        let Ok(mut stmt) = self
+            .conn
+            .prepare_cached("SELECT pattern, replacement FROM rep")
+        else {
+            return Vec::new();
+        };
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
     }
 
     /// In either word list with exactly this spelling, capitals and all.
@@ -233,7 +288,11 @@ impl Lexicon {
     /// under -ise spelling. `None` for a word the British list has (program, check),
     /// or one VarCon doesn't know.
     pub fn british_form(&self, word: &str, spelling: Spelling) -> Option<String> {
-        if self.is_word(word, spelling) {
+        // Only a spelling American English really writes: focussed is a British
+        // variant (VarCon: American `v`), not an Americanism.
+        if self.is_word(word, spelling)
+            || !(self.is_american(word) || self.is_american(&lower_first(word)))
+        {
             return None;
         }
         let region = match spelling {
@@ -295,6 +354,30 @@ impl Lexicon {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// VarCon marks it as American English writes it (preferred or equal).
+    fn is_american(&self, word: &str) -> bool {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM variants WHERE word = ?1 AND american IN ('p', '.'))",
+                [word],
+                |r| r.get(0),
+            )
+            .unwrap_or(false)
+    }
+
+    /// A spelling British English writes, if less often: VarCon's preferred, equal or
+    /// `v` (a common variant: focussed). What the check pass lets through.
+    pub fn is_accepted_british(&self, word: &str) -> bool {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM variants WHERE word = ?1
+                                AND british IN ('p', '.', 'v'))",
+                [word],
+                |r| r.get(0),
+            )
+            .unwrap_or(false)
     }
 
     /// A spelling VarCon marks as good British (preferred or equal), though the

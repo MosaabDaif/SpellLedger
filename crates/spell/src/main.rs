@@ -64,6 +64,18 @@ enum Command {
         #[arg(long, conflicts_with = "pack")]
         new: bool,
     },
+    /// Check text I wrote elsewhere, in the writing editor: `]s` goes to a flag, `z=`
+    /// suggests, `zw` logs my mistake, `zg` passes a word, `:w` saves, `:q` quits.
+    Check {
+        /// The file, or `-` to read stdin.
+        file: PathBuf,
+    },
+    /// Is this spelling right? Opens the app on the answer: a number logs my attempt
+    /// against a suggestion, any other key quits.
+    Try {
+        /// My attempt.
+        word: String,
+    },
     /// Today's progress and slips in a pane of their own: it follows practice in
     /// another pane as I answer. Tab switches to this week; q quits.
     Today {
@@ -147,6 +159,24 @@ fn main() -> anyhow::Result<()> {
             drop(ledger);
             practise(paths, Start::Learn(word_id, report))
         }
+        Some(Command::Check { file }) => {
+            // Stdin is read to its end first: the app takes keys from the terminal.
+            let (path, text) = if file.as_os_str() == "-" {
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                    .context("could not read stdin")?;
+                (None, text)
+            } else {
+                let text = std::fs::read_to_string(&file)
+                    .with_context(|| format!("could not read {}", file.display()))?;
+                (Some(file), text)
+            };
+            if !std::io::stdout().is_terminal() {
+                bail!("spell check needs a terminal on stdout");
+            }
+            practise(paths, Start::Check { path, text })
+        }
+        Some(Command::Try { word }) => practise(paths, Start::Try(word)),
         Some(Command::Today { week }) => {
             if !std::io::stdout().is_terminal() {
                 bail!("spell today needs a terminal: stdout is not a TTY");
@@ -201,7 +231,7 @@ fn practise(paths: Paths, start: Start) -> anyhow::Result<()> {
     let config = config::load(&paths.config_file);
     let ledger = open_ledger(&paths, &config)?;
     let (lexicon, lex_problem) = open_lexicon(&paths);
-    let app = tui::App::new(tui::Setup {
+    let mut app = tui::App::new(tui::Setup {
         ledger,
         lexicon,
         lex_problem,
@@ -211,5 +241,9 @@ fn practise(paths: Paths, start: Start) -> anyhow::Result<()> {
         no_color: tui::no_color_from_env(),
         start,
     });
-    tui::run(app)
+    tui::run(&mut app)?;
+    if let Some(line) = app.farewell() {
+        println!("{line}");
+    }
+    Ok(())
 }

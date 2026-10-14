@@ -459,3 +459,312 @@ fn operators_with_word_motions() {
     assert_eq!(after(text, 5, "dE"), pair("it's  of", 5));
     assert_eq!(after(text, 9, "dB"), pair("it's t of", 5));
 }
+
+// The writing editor: many lines, yank and put, VISUAL.
+
+/// The writing editor holding `text`, the cursor at (`line`, `col`) in NORMAL.
+fn writing(text: &str, line: usize, col: usize) -> Editor {
+    let mut ed = Editor::multi_line(text);
+    ed.cursor = Pos::new(line, col);
+    ed
+}
+
+/// Text and cursor after `keys` in the writing editor.
+fn after_lines(text: &str, at: (usize, usize), keys: &str) -> (String, (usize, usize)) {
+    let mut ed = writing(text, at.0, at.1);
+    feed(&mut ed, keys);
+    (ed.text(), (ed.cursor().line, ed.cursor().col))
+}
+
+#[test]
+fn j_and_k_keep_their_column_across_short_lines() {
+    let mut ed = writing("a long line\nab\nanother line", 0, 6);
+    feed(&mut ed, "j");
+    assert_eq!(ed.cursor(), Pos::new(1, 1), "as far as the short line goes");
+    feed(&mut ed, "j");
+    assert_eq!(
+        ed.cursor(),
+        Pos::new(2, 6),
+        "back to the column it aimed for"
+    );
+    feed(&mut ed, "2k");
+    assert_eq!(ed.cursor(), Pos::new(0, 6));
+    feed(&mut ed, "$j");
+    assert_eq!(
+        ed.cursor(),
+        Pos::new(1, 1),
+        "$ then j: the end of each line"
+    );
+}
+
+#[test]
+fn gg_and_g_go_to_lines() {
+    let text = "one\n  two\nthree";
+    assert_eq!(after_lines(text, (0, 0), "G").1, (2, 0));
+    assert_eq!(after_lines(text, (2, 3), "gg").1, (0, 0));
+    assert_eq!(
+        after_lines(text, (0, 0), "2G").1,
+        (1, 2),
+        "the first letter"
+    );
+    assert_eq!(after_lines(text, (0, 0), "2gg").1, (1, 2));
+}
+
+#[test]
+fn whole_line_operators() {
+    let text = "one\ntwo\nthree\nfour";
+    assert_eq!(after_lines(text, (1, 1), "dd").0, "one\nthree\nfour");
+    assert_eq!(after_lines(text, (1, 1), "2dd").0, "one\nfour");
+    assert_eq!(after_lines(text, (1, 1), "dj").0, "one\nfour");
+    assert_eq!(after_lines(text, (2, 1), "dk").0, "one\nfour");
+    assert_eq!(after_lines(text, (1, 0), "dG").0, "one");
+    assert_eq!(after_lines(text, (2, 0), "dgg").0, "four");
+    assert_eq!(
+        after_lines(text, (1, 1), "ccnew<Esc>"),
+        ("one\nnew\nthree\nfour".into(), (1, 2))
+    );
+    assert_eq!(
+        after_lines("only", (0, 2), "dd").0,
+        "",
+        "the last line empties"
+    );
+}
+
+#[test]
+fn yank_and_put_lines_and_letters() {
+    let text = "one\ntwo";
+    assert_eq!(
+        after_lines(text, (0, 0), "yyp"),
+        ("one\none\ntwo".into(), (1, 0))
+    );
+    assert_eq!(
+        after_lines(text, (1, 0), "yyP"),
+        ("one\ntwo\ntwo".into(), (1, 0))
+    );
+    assert_eq!(after_lines(text, (0, 0), "Yjp").0, "one\ntwo\none");
+    assert_eq!(
+        after_lines(text, (0, 0), "yj2p").0,
+        "one\none\ntwo\none\ntwo\ntwo"
+    );
+    assert_eq!(
+        after_lines("cat dog", (0, 0), "yiw$p"),
+        ("cat dogcat".into(), (0, 9))
+    );
+    assert_eq!(after_lines("cat dog", (0, 4), "yeP").0, "cat dogdog");
+    // A delete fills the register too: xp swaps two letters, ddp two lines.
+    assert_eq!(after_lines("teh", (0, 1), "xp").0, "the");
+    assert_eq!(after_lines("two\none", (0, 0), "ddp").0, "one\ntwo");
+}
+
+#[test]
+fn put_in_an_answer_box_stays_on_its_line() {
+    assert_eq!(after("ab", 0, "yyp"), pair("aabb", 2));
+    // Nothing yanked: p does nothing.
+    assert_eq!(after("ab", 0, "p"), pair("ab", 0));
+}
+
+#[test]
+fn open_lines_and_join() {
+    let text = "one\nthree";
+    assert_eq!(
+        after_lines(text, (0, 1), "otwo<Esc>"),
+        ("one\ntwo\nthree".into(), (1, 2))
+    );
+    assert_eq!(after_lines(text, (1, 1), "Otwo<Esc>").0, "one\ntwo\nthree");
+    assert_eq!(
+        after_lines(text, (0, 1), "otwo<Esc>j.").0,
+        "one\ntwo\nthree\ntwo"
+    );
+    assert_eq!(
+        after_lines("one\n   two", (0, 0), "J"),
+        ("one two".into(), (0, 3))
+    );
+    assert_eq!(after_lines("a\nb\nc", (0, 0), "3J").0, "a b c");
+    assert_eq!(
+        after_lines("a\n\nb", (0, 0), "J").0,
+        "a\nb",
+        "an empty line adds no space"
+    );
+}
+
+#[test]
+fn enter_and_backspace_make_and_join_lines() {
+    let mut ed = writing("ab", 0, 0);
+    feed(&mut ed, "a<CR>x");
+    assert_eq!(ed.text(), "a\nxb");
+    feed(&mut ed, "<BS><BS>");
+    assert_eq!(ed.text(), "ab", "Backspace at a line's start joins it up");
+    feed(&mut ed, "<Esc>u");
+    assert_eq!(ed.text(), "ab");
+}
+
+#[test]
+fn paragraphs_and_half_pages() {
+    let text = "one\ntwo\n\nthree";
+    assert_eq!(after_lines(text, (0, 0), "}").1, (2, 0));
+    assert_eq!(after_lines(text, (0, 0), "d}").0, "\nthree");
+    assert_eq!(after_lines(text, (3, 2), "{").1, (2, 0));
+    let mut ed = writing(&vec!["x"; 30].join("\n"), 0, 0);
+    ed.set_page(10);
+    feed(&mut ed, "<C-d>");
+    assert_eq!(ed.cursor().line, 5);
+    feed(&mut ed, "<C-u>");
+    assert_eq!(ed.cursor().line, 0);
+}
+
+#[test]
+fn visual_selects_with_motions_and_acts_on_it() {
+    let text = "the quick brown fox";
+    assert_eq!(
+        after_lines(text, (0, 4), "ved"),
+        ("the  brown fox".into(), (0, 4))
+    );
+    assert_eq!(after_lines(text, (0, 4), "vex").0, "the  brown fox");
+    assert_eq!(
+        after_lines(text, (0, 4), "viwcslow<Esc>").0,
+        "the slow brown fox"
+    );
+    assert_eq!(
+        after_lines(text, (0, 4), "vey$p").0,
+        "the quick brown foxquick"
+    );
+    assert_eq!(after_lines(text, (0, 4), "ve~").0, "the QUICK brown fox");
+    assert_eq!(
+        after_lines(text, (0, 8), "vbod").0,
+        "the  brown fox",
+        "o: the other end"
+    );
+    let lines = "one\ntwo\nthree";
+    assert_eq!(after_lines(lines, (0, 1), "Vjd").0, "three");
+    assert_eq!(after_lines(lines, (0, 1), "vjd").0, "oo\nthree");
+    assert_eq!(after_lines(lines, (1, 0), "Vyp").0, "one\ntwo\ntwo\nthree");
+}
+
+#[test]
+fn visual_leaves_with_esc_and_switches_kinds() {
+    let mut ed = writing("one two", 0, 0);
+    feed(&mut ed, "v");
+    assert_eq!(ed.mode(), EditMode::Visual);
+    feed(&mut ed, "V");
+    assert_eq!(ed.mode(), EditMode::VisualLine);
+    assert_eq!(ed.selection(), Some((Pos::new(0, 0), Pos::new(0, 0), true)));
+    feed(&mut ed, "V");
+    assert_eq!(ed.mode(), EditMode::Normal);
+    feed(&mut ed, "vw<Esc>");
+    assert_eq!(ed.mode(), EditMode::Normal);
+    assert_eq!(ed.text(), "one two");
+}
+
+#[test]
+fn a_visual_change_is_not_repeated_by_dot() {
+    let (text, _) = after_lines("aa bb cc", (0, 0), "xvd.");
+    // x: "a bb cc"; vd: " bb cc"; `.` repeats x, not the selection's delete.
+    assert_eq!(text, "bb cc");
+}
+
+#[test]
+fn replace_and_paste_are_single_undo_steps() {
+    let mut ed = writing("I recieve it", 0, 0);
+    ed.replace(Pos::new(0, 2), Pos::new(0, 9), "receive");
+    assert_eq!(ed.text(), "I receive it");
+    feed(&mut ed, "u");
+    assert_eq!(ed.text(), "I recieve it");
+    feed(&mut ed, "A ");
+    ed.paste("one\r\ntwo");
+    feed(&mut ed, "<Esc>");
+    assert_eq!(ed.text(), "I recieve it one\ntwo");
+    feed(&mut ed, "u");
+    assert_eq!(ed.text(), "I recieve it");
+}
+
+#[test]
+fn every_writing_and_visual_key_in_the_tables_works() {
+    let notation = |keys: &str| -> String {
+        match keys {
+            "Ctrl-d" => "<C-d>".into(),
+            "Ctrl-u" => "<C-u>".into(),
+            "Enter" => "<CR>".into(),
+            "↑" => "<Up>".into(),
+            "↓" => "<Down>".into(),
+            "Esc" => "<Esc>".into(),
+            "…" => "l".into(),
+            other => other.to_string(),
+        }
+    };
+    let text = "hello world\nsecond line\n\nthird";
+    for (keys, _) in WRITING_KEYS {
+        for word in keys.split_whitespace() {
+            let mut ed = writing(text, 1, 3);
+            ed.set_page(4);
+            assert_ne!(feed(&mut ed, &notation(word)), Outcome::Unhandled, "{word}");
+        }
+    }
+    for (keys, _) in WRITING_INSERT_KEYS {
+        for word in keys.split_whitespace() {
+            let mut ed = writing(text, 1, 3);
+            feed(&mut ed, "i");
+            assert_ne!(feed(&mut ed, &notation(word)), Outcome::Unhandled, "{word}");
+        }
+    }
+    for (keys, _) in VISUAL_KEYS {
+        for word in keys.split_whitespace() {
+            let mut ed = writing(text, 1, 3);
+            feed(&mut ed, "v");
+            assert_ne!(feed(&mut ed, &notation(word)), Outcome::Unhandled, "{word}");
+        }
+    }
+}
+
+// Regressions from the M4 review: each is the reviewer's scenario, checked against vim.
+
+#[test]
+fn replace_then_moving_never_writes_on_another_line() {
+    let (text, _) = after_lines("abc\ndefg", (0, 0), "RXY<Down><BS><Esc>");
+    assert_eq!(text, "XYc\ndefg");
+}
+
+#[test]
+fn an_operator_ending_at_a_line_start_keeps_the_line_break() {
+    let text = "one\ntwo\n\nthree";
+    assert_eq!(after_lines(text, (0, 1), "d}").0, "o\n\nthree");
+    assert_eq!(
+        after_lines(text, (0, 0), "d}").0,
+        "\nthree",
+        "from the start: whole lines"
+    );
+    assert_eq!(
+        after_lines("a b\nc", (0, 2), "dw").0,
+        "a \nc",
+        "dw on a line's last word"
+    );
+    assert_eq!(after_lines("a b\nc d e", (0, 0), "d3w").0, "d e");
+    assert_eq!(
+        after_lines("a\n\nb", (1, 0), "dw").0,
+        "a\nb",
+        "dw on an empty line"
+    );
+}
+
+#[test]
+fn the_sticky_column_ends_with_an_edit() {
+    let text = "first line\nsecond line\nthird line";
+    let (_, at) = after_lines(text, (0, 0), "jA!<Esc>j");
+    assert_eq!(at, (2, 9));
+}
+
+#[test]
+fn a_count_on_o_opens_that_many_lines() {
+    assert_eq!(
+        after_lines("one\nthree", (0, 0), "3oab<Esc>").0,
+        "one\nab\nab\nab\nthree"
+    );
+}
+
+#[test]
+fn a_paste_is_repeated_by_dot() {
+    let mut ed = writing("one\ntwo", 0, 0);
+    feed(&mut ed, "A");
+    ed.paste(" more");
+    feed(&mut ed, "<Esc>j.");
+    assert_eq!(ed.text(), "one more\ntwo more");
+}

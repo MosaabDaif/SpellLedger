@@ -10,10 +10,11 @@
 
 use jiff::Timestamp;
 use jiff::civil::Date;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::card::{self, Card, Mode};
 use crate::align::{Op, align};
+use crate::capture;
 use crate::cloze;
 use crate::day::{self, Calendar};
 use crate::grade::{self, Rules, Verdict};
@@ -170,6 +171,16 @@ pub fn answer(conn: &mut Connection, answer: Answer, judge: Judge) -> rusqlite::
                 params![card.word_id, day::key(today)],
             )?;
         }
+        // A slip logged today made the card due today, after its review: once it's
+        // been practised, it waits for that review's day again.
+        if unrated == Some(Unrated::AlreadyToday) && card.is_due(today) {
+            tx.execute(
+                "UPDATE cards SET due_day =
+                    (SELECT due_day FROM reviews WHERE word_id = ?1 AND day = ?2)
+                 WHERE word_id = ?1",
+                params![card.word_id, day::key(today)],
+            )?;
+        }
         None
     };
     tx.commit()?;
@@ -306,6 +317,172 @@ pub fn override_rating(
     })
 }
 
+/// Where a slip outside practice was caught: `attempts.context`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caught {
+    /// `:try`, `spell try`.
+    Try,
+    /// `zw` in a draft.
+    Write,
+    /// `zw` in a checked text.
+    Check,
+}
+
+impl Caught {
+    fn context(self) -> &'static str {
+        match self {
+            Caught::Try => "try",
+            Caught::Write => "write",
+            Caught::Check => "check",
+        }
+    }
+}
+
+/// A misspelling caught in real writing: what I wrote, and what it should have been.
+#[derive(Clone, Copy, Debug)]
+pub struct Slip<'a> {
+    /// The right spelling. Typed by me (`zw`) or picked from suggestions (`:try`).
+    pub target: &'a str,
+    pub typed: &'a str,
+    pub caught: Caught,
+    pub writing_id: Option<i64>,
+}
+
+/// What logging a slip did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Logged {
+    pub word_id: i64,
+    pub headword: String,
+    pub ops: Vec<Op>,
+    pub labels: Vec<Label>,
+    /// The Again review, unless the word already had today's.
+    pub review: Option<Review>,
+    /// The word wasn't in the ledger: it is now, with a card.
+    pub new_word: bool,
+}
+
+/// Logs a slip: a graded, wrong attempt. A real miss counts for the schedule as a miss
+/// in practice does: an Again review, if the card has had none today. Either way the
+/// card is due today, so practice brings it back at once (that answer isn't graded:
+/// the day's review is taken). A word not in the ledger is added, with a card, outside
+/// `new_per_day`.
+pub fn log_slip(conn: &mut Connection, slip: Slip, judge: Judge) -> rusqlite::Result<Logged> {
+    let tx = conn.transaction()?;
+    let today = judge.today();
+    let (word_id, new_word) = word_for(&tx, slip.target, judge)?;
+    let card = card::load(&tx, word_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    let typed = grade::normalise(slip.typed);
+    let ops = align(&typed, &card.headword);
+    let facts = WordFacts {
+        tags: &card.tags,
+        us_form: card.us_form.as_deref(),
+    };
+    let labels = classify(&typed, &card.headword, &ops, facts);
+    tx.execute(
+        "INSERT INTO attempts (word_id, target, typed, correct, graded, context, ops, labels,
+                               writing_id, at, day)
+         VALUES (?1, ?2, ?3, 0, 1, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            word_id,
+            card.headword,
+            typed,
+            slip.caught.context(),
+            serde_json::to_string(&ops).expect("ops serialise"),
+            serde_json::to_string(&labels).expect("labels serialise"),
+            slip.writing_id,
+            judge.now.as_second(),
+            day::key(today),
+        ],
+    )?;
+    let attempt_id = tx.last_insert_rowid();
+    let review = if card::reviewed_on(&tx, word_id, today)? {
+        None
+    } else {
+        Some(review(&tx, &card, attempt_id, Rating::Again, judge)?)
+    };
+    tx.execute(
+        "UPDATE cards SET due_day = ?2 WHERE word_id = ?1 AND (due_day IS NULL OR due_day > ?2)",
+        params![word_id, day::key(today)],
+    )?;
+    tx.commit()?;
+    Ok(Logged {
+        word_id,
+        headword: card.headword,
+        ops,
+        labels,
+        review,
+        new_word,
+    })
+}
+
+/// A right `:try`: recorded, graded (it counts towards the word being fixed), but the
+/// schedule is left alone. A word not in the ledger stays out of it.
+pub fn log_correct_try(conn: &Connection, word: &str, judge: Judge) -> rusqlite::Result<()> {
+    let word = &capture::headword_for(conn, judge.lexicon, &tidy(word))?;
+    let word_id: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM words WHERE headword = ?1 AND deleted_at IS NULL",
+            [word],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let ops = align(word, word);
+    conn.execute(
+        "INSERT INTO attempts (word_id, target, typed, correct, graded, context, ops, at, day)
+         VALUES (?1, ?2, ?2, 1, 1, 'try', ?3, ?4, ?5)",
+        params![
+            word_id,
+            word,
+            serde_json::to_string(&ops).expect("ops serialise"),
+            judge.now.as_second(),
+            day::key(judge.today()),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Trimmed, with a curly apostrophe made straight, as words are stored.
+fn tidy(word: &str) -> String {
+    word.trim().replace('\u{2019}', "'")
+}
+
+/// The word `target` names, made if the ledger lacks it (from the dictionary, as a
+/// capture is) and brought back if it was deleted or suspended: I misspelt it for real.
+fn word_for(tx: &Transaction, target: &str, judge: Judge) -> rusqlite::Result<(i64, bool)> {
+    // As a capture would save it: `Separate` typed at a sentence's start is separate.
+    let target = capture::headword_for(tx, judge.lexicon, &tidy(target))?;
+    let existing: Option<i64> = tx
+        .query_row("SELECT id FROM words WHERE headword = ?1", [&target], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let (id, new) = match existing {
+        Some(id) => {
+            tx.execute("UPDATE words SET deleted_at = NULL WHERE id = ?1", [id])?;
+            (id, false)
+        }
+        None => {
+            let sense = judge.lexicon.and_then(|l| l.sense_for_card(&target));
+            let us_form = judge.lexicon.and_then(|l| l.us_form(&target));
+            tx.execute(
+                "INSERT INTO words (headword, pos, definition, us_form, origin, created_at)
+                 VALUES (?1, ?2, ?3, ?4, 'log', ?5)",
+                params![
+                    target,
+                    sense.as_ref().map(|s| &s.pos),
+                    sense.as_ref().map(|s| &s.definition),
+                    us_form,
+                    judge.now.as_second()
+                ],
+            )?;
+            (tx.last_insert_rowid(), true)
+        }
+    };
+    tx.execute("INSERT OR IGNORE INTO cards (word_id) VALUES (?1)", [id])?;
+    tx.execute("UPDATE cards SET suspended = 0 WHERE word_id = ?1", [id])?;
+    Ok((id, new))
+}
+
 /// `dd` on the result screen, and `u` to undo it. History is kept either way.
 pub fn set_suspended(conn: &Connection, word_id: i64, suspended: bool) -> rusqlite::Result<()> {
     conn.execute(
@@ -409,6 +586,23 @@ mod tests {
                 hints,
             };
             answer(self.ledger.conn_mut(), a, judge).unwrap()
+        }
+
+        fn slip(&mut self, at: &str, target: &str, typed: &str) -> Logged {
+            let judge = Judge {
+                now: at.parse().unwrap(),
+                calendar: &self.calendar,
+                scheduler: &self.scheduler,
+                spelling: Spelling::Ise,
+                lexicon: None,
+            };
+            let slip = Slip {
+                target,
+                typed,
+                caught: Caught::Check,
+                writing_id: None,
+            };
+            log_slip(self.ledger.conn_mut(), slip, judge).unwrap()
         }
 
         fn card(&self) -> Card {
@@ -617,5 +811,86 @@ mod tests {
             )
             .unwrap();
         assert_eq!(typed, "Separate");
+    }
+    #[test]
+    fn a_slip_in_real_writing_is_an_again_review_and_due_today() {
+        let mut f = Fixture::new();
+        let logged = f.slip(DAY1, "separate", "seperate");
+        assert_eq!(logged.word_id, f.word);
+        assert!(!logged.new_word);
+        assert_eq!(logged.review.unwrap().rating, Rating::Again);
+        assert!(logged.labels.contains(&Label::UnstressedVowel));
+        let card = f.card();
+        assert_eq!(card.due_day.unwrap().to_string(), "2026-10-13", "due today");
+        assert_eq!(
+            f.count("SELECT count(*) FROM attempts WHERE context = 'check' AND graded = 1"),
+            1
+        );
+        // Practising it the same day: not graded, the day's review is taken.
+        let outcome = f.answer(DAY1_LATER, "separate", Mode::Recall, 0);
+        assert_eq!(outcome.unrated, Some(Unrated::AlreadyToday));
+        assert_eq!(
+            f.card().due_day.unwrap().to_string(),
+            "2026-10-14",
+            "practised once: back to its review's day"
+        );
+        // A second slip that day: logged, no second review.
+        let again = f.slip(DAY1_LATER, "separate", "seprate");
+        assert_eq!(again.review, None);
+        assert_eq!(f.count("SELECT count(*) FROM reviews"), 1);
+    }
+
+    #[test]
+    fn a_capitalised_correction_is_the_same_word() {
+        let mut f = Fixture::new();
+        let logged = f.slip(DAY1, "Separate", "Seperate");
+        assert_eq!(logged.word_id, f.word, "not a second card");
+        assert!(!logged.new_word);
+    }
+
+    #[test]
+    fn a_slip_on_a_new_word_adds_it_outside_new_per_day() {
+        let mut f = Fixture::new();
+        let logged = f.slip(DAY1, "accommodate", "accomodate");
+        assert!(logged.new_word);
+        assert_eq!(logged.headword, "accommodate");
+        let (origin, introduced): (String, Option<String>) = f
+            .ledger
+            .conn()
+            .query_row(
+                "SELECT w.origin, c.introduced_day FROM words w JOIN cards c ON c.word_id = w.id
+                 WHERE w.id = ?1",
+                [logged.word_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(origin, "log");
+        assert_eq!(introduced, None, "not counted against new_per_day");
+        assert!(logged.review.is_some());
+    }
+
+    #[test]
+    fn a_correct_try_changes_nothing_but_is_recorded() {
+        let f = Fixture::new();
+        let judge = Judge {
+            now: DAY1.parse().unwrap(),
+            calendar: &f.calendar,
+            scheduler: &f.scheduler,
+            spelling: Spelling::Ise,
+            lexicon: None,
+        };
+        log_correct_try(f.ledger.conn(), "separate", judge).unwrap();
+        log_correct_try(f.ledger.conn(), "zebra", judge).unwrap();
+        assert_eq!(f.count("SELECT count(*) FROM reviews"), 0);
+        assert_eq!(
+            f.count("SELECT count(*) FROM attempts WHERE context = 'try' AND correct = 1"),
+            2
+        );
+        assert_eq!(
+            f.count("SELECT count(*) FROM attempts WHERE word_id IS NULL"),
+            1,
+            "zebra isn't in the ledger, and isn't added"
+        );
+        assert_eq!(f.card().due_day, None);
     }
 }

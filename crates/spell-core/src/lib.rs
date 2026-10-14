@@ -12,6 +12,7 @@
 
 pub mod align;
 pub mod capture;
+pub mod check;
 pub mod cloze;
 pub mod day;
 pub mod db;
@@ -23,14 +24,17 @@ pub mod lex;
 pub mod options;
 pub mod packs;
 pub mod paths;
+pub mod phonetic;
 pub mod practice;
 pub mod progress;
 pub mod proof;
 pub mod scheduler;
 pub mod seed;
 pub mod status;
+pub mod suggest;
 pub mod variants;
 pub mod words;
+pub mod writing;
 
 #[cfg(test)]
 mod test_dir;

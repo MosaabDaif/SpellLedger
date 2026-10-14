@@ -12,7 +12,7 @@ use super::commands::COMMANDS;
 use super::keys::{Context, Keymap};
 use super::theme::Theme;
 use crate::config::Config;
-use crate::editor::{INSERT_KEYS, NORMAL_KEYS};
+use crate::editor::{INSERT_KEYS, NORMAL_KEYS, VISUAL_KEYS, WRITING_INSERT_KEYS, WRITING_KEYS};
 
 /// The help's sections, in order: `:help <section>` jumps to one.
 pub const SECTIONS: &[&str] = &["start", "commands", "keys", "options", "config", "about"];
@@ -105,14 +105,23 @@ impl HelpDoc {
             for (keys, desc) in keymap.help_rows(context) {
                 doc.lines.push(entry(&keys, desc));
             }
-            // The answer box's own editing keys come from the editor's tables.
-            let editing: &[(&str, &str)] = match context {
-                Context::Typing => INSERT_KEYS,
-                Context::Answer => NORMAL_KEYS,
+            // The editors' own editing keys come from the editor's tables.
+            let editing: &[&[(&str, &str)]] = match context {
+                Context::Typing => &[INSERT_KEYS],
+                Context::Answer => &[NORMAL_KEYS],
+                Context::WritingTyping => &[INSERT_KEYS, WRITING_INSERT_KEYS],
+                Context::Writing => &[NORMAL_KEYS, WRITING_KEYS],
                 _ => &[],
             };
-            for (keys, desc) in editing {
+            for (keys, desc) in editing.iter().copied().flatten() {
                 doc.lines.push(entry(keys, desc));
+            }
+            if context == Context::Writing {
+                doc.lines
+                    .push(HelpLine::Note("Selecting (VISUAL: v, V)".into()));
+                for (keys, desc) in VISUAL_KEYS {
+                    doc.lines.push(entry(keys, desc));
+                }
             }
         }
         doc.lines.extend([

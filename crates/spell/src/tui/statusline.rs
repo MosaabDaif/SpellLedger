@@ -14,7 +14,7 @@ use super::theme::Theme;
 
 pub struct Status {
     pub mode: Mode,
-    pub view: &'static str,
+    pub view: String,
     /// `3/20`: card in session, or row in a list or help page.
     pub position: Option<(usize, usize)>,
     pub counts: StatusCounts,
@@ -107,7 +107,7 @@ mod tests {
     fn busy() -> Status {
         Status {
             mode: Mode::Command,
-            view: "practice",
+            view: "practice".into(),
             position: Some((13, 20)),
             counts: StatusCounts {
                 due: 120,
@@ -123,7 +123,7 @@ mod tests {
     fn matches_the_spec_layout() {
         let status = Status {
             mode: Mode::Insert,
-            view: "practice",
+            view: "practice".into(),
             position: Some((3, 20)),
             counts: StatusCounts {
                 due: 12,

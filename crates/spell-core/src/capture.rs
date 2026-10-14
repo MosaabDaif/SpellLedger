@@ -165,7 +165,11 @@ pub fn save(
 /// word already in the ledger with a lower-case first letter (Separate for separate),
 /// or one the dictionary knows only in lower case (Ephemeral at the start of a
 /// sentence), is saved in lower case, so it never becomes a second card.
-fn headword_for(conn: &Connection, lex: Option<&Lexicon>, word: &str) -> rusqlite::Result<String> {
+pub(crate) fn headword_for(
+    conn: &Connection,
+    lex: Option<&Lexicon>,
+    word: &str,
+) -> rusqlite::Result<String> {
     let lower = lower_first(word);
     if lower == word {
         return Ok(lower);

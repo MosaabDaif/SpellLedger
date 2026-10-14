@@ -37,10 +37,9 @@ Principles. When in doubt, choose the smaller thing.
   - `spell-core` (lib): data, scheduling, alignment, classifier, text checking. No terminal dependencies. Fully unit-tested.
   - `spell` (bin): the TUI and the CLI.
 - `ratatui` 0.30 + `crossterm` 0.29.
-- Vim editing is in-house: a small modal editor for the single-line answer and retype boxes (M1). Design its buffer and motions so they could grow to multi-line. Whether the writing editor (M4) grows from it or uses `edtui` 0.11.x (MIT) is decided at M4. Either way, wrap it in our own `Editor` type so it can be replaced.
+- Vim editing is in-house, in our own `Editor` type: the single-line answer and retype boxes (M1), grown at M4 into the multi-line writing editor (not edtui). The writing editor adds `j k gg G { } Ctrl-d Ctrl-u o O J`, linewise operators (`dd`, `dj`, `yG`), and VISUAL (`v`, `V`). Lines wrap at word boundaries on screen; `j` and `k` move by real lines, as in vim.
   - Nothing that edits text may touch the system clipboard: checked emails pass through the editor.
-  - Yank, put and VISUAL arrive with the writing editor in M4. Put uses an internal register only, never the system clipboard.
-  - If edtui comes back at M4: no default features (no clipboard, no syntax highlighting), filter the keys it can't handle (it panics on F-keys, Insert and Shift-Tab), and draw with our colours and the real terminal cursor, not its own.
+  - Yank, put and VISUAL work in every editor. `y`, `d`, `c` and `x` fill one internal register, which `p` and `P` put; never the system clipboard. A terminal paste (bracketed) is typed into the writing editor in INSERT; answer boxes still drop it.
 - `fsrs` (open-spaced-repetition/fsrs-rs, FSRS-6) for scheduling. Not `rs-fsrs`.
 - `rusqlite` (bundled) with `PRAGMA user_version` migrations.
 - `mlua` 0.12 (`lua54`, `vendored`) for config only: an `init.lua`, like Neovim.
@@ -208,7 +207,7 @@ This is the heart of the app. Implement it yourself (no crate) and test it thoro
   - unstressed vowel → "Find the word family: definite ← finite, relevant ← relate."
   - missing double letter → "Count the consonants syllable by syllable: ac-com-mo-date."
   - Americanism → "Prose is British: colour, centre, organise. Leave code American."
-- **Suggestions** (for `:check`, `z=` and `spell try`): rank candidates from the British word list by our alignment distance, using Hunspell's REP table of common misspellings, and breaking ties with a phonetic key (Double Metaphone). Implementing it in-house is fine; ask before adding a crate for it.
+- **Suggestions** (for `:check`, `z=` and `spell try`): candidates come from the British word list: Hunspell's REP table of common misspellings, every word within two edits by our alignment distance (one for a word of three letters or fewer), and two words run together (`infact`) when both halves are common words (at least a thousandth as frequent as the commonest), with two letters or more (or `a`, `I`) and not names,, so `wensday` never offers "wens day". They rank by edits (a REP hit counts as one, so `fone` gives `phone`), then sounding the same by a phonetic key (Metaphone's English rules, the core Double Metaphone keeps; a swapped pair such as `teh` counts as sounding the same), then a REP hit, then how common the word is in the sentence corpora (`lex.db` stores each word's count): `wierd` is one edit from weird, wired and wield, and weird is commonest. Of two spellings that differ only in capitals (friend, Friend) the one with fewer capitals wins, and `london` is offered `London`. All in-house.
 - Golden tests, at minimum: seperate, definately, recieve, beleive, wierd, accomodate, embarass, occurence, untill, goverment, enviroment, rythm, tommorrow, wensday, febuary, color, realize, analyze, traveled, "out line", alot, and loose (for lose, in a cloze). Add a `proptest` property: applying the ops to the attempt reproduces the target.
 
 ## Capture from reading
@@ -227,22 +226,31 @@ This is the everyday British-writing part of the app: three ways in, one check p
 
 1. **`:draft [15m] [200w]`**: a full-screen vim editor for free writing. The timer and word target are optional, show only in the statusline, and never stop me. `:w` saves the draft in the ledger.
 2. **`spell check <file>`** or **`spell check -`** (stdin), or **`:e <file>`** from inside the app: opens text I wrote elsewhere (an email draft, a note, a message) in the same editor with the check pass already run. `:w` writes back to the file like vim, keeping its line endings and final newline; `:wq` and `:x` save and close. For stdin, `:w <path>` saves it, or I can log errors and quit.
-3. **`spell try <word>`** (and `:try <word>`): a deliberate "is this right?" for one word I'm unsure of while writing elsewhere. I type my best attempt and get ✓ or ✗.
+3. **`spell try <word>`** (and `:try <word>`): a deliberate "is this right?" for one word I'm unsure of while writing elsewhere. The argument is my attempt. `spell try` opens the app full-screen on the answer and quits when I close it, printing the outcome; `:try` shows the same box over whatever is open.
    - ✗: show up to three British suggestions with one-line definitions. Pressing `1` to `3` logs my attempt against that word, with proof marks and labels, and adds it to practice. Any other key exits without logging.
    - An American spelling: show the British form and log it as an Americanism.
-   - A real word that's a known homophone trap (such as "loose"): say so and show the alternatives with definitions.
+   - A real word that's a known homophone trap (such as "loose"): say so and show the alternatives with definitions. A number logs my attempt against that alternative; any other key means I meant the word I typed, recorded as a right try.
+   - A logged miss here, or from `zw`, is a miss for the schedule: an Again review if the card has had none today, and due today either way. A word not in the ledger is added with a card, outside `new_per_day`.
    - Correct tries are recorded but don't change scheduling.
 
 The check pass (`:check`; it also runs when `spell check` opens) has three levels for spelling, plus traps:
 - **Not a word:** not in the British word list (Hunspell en_GB, SCOWL size 60, -ise or -ize following the `spelling` option) or my personal dictionary. An error.
 - **Americanism:** an American form where British has a clear preference (color, center, aging, judgment, -ize under `spelling = "ise"`). Flagged with the British form; I can confirm it's intended with `zg`.
-- **Accepted British variant:** both forms are British (learned/learnt, spelled/spelt, dreamed/dreamt, burned/burnt). Not flagged. This level comes from VarCon's British markings plus a small hand-kept list in `spell-core`.
-- **Traps:** listed homophone traps and one-word/two-word traps (alot, every day/everyday), for me to confirm.
+- **Accepted British variant:** both forms are British (learned/learnt, spelled/spelt, dreamed/dreamt, burned/burnt). Not flagged. This level comes from VarCon's British markings (preferred, equal, or a common British variant such as focussed; a word is an Americanism only if American English writes it) plus a small hand-kept list in `spell-core`.
+- **Traps:** the trap words in `homophones::CHECK_TRAPS` (loose, affect/effect, practice/practise, licence/license, principal/principle, stationary/stationery, complement/compliment, everyday, allot), for me to confirm. Not every homophone set: their, its, to and than would be flagged in every sentence. `alot` isn't a word, so it's an error with `a lot` suggested.
 
-Flags are computed only when the pass runs, never live while I type; `:check` re-runs it after edits. Keys follow vim's spell commands: `]s` and `[s` move between flags, `z=` shows suggestions for the flag under the cursor, `zg` adds the word to my personal dictionary, and `zw` confirms an error and logs it. When logging, I type the correct form myself (production, not recognition), and it's saved with my attempt.
+Flags are computed only when the pass runs, never live while I type; `:check` re-runs it after edits. They're underlined (red for not a word, yellow for an Americanism, blue for a trap; the command line says which), hidden in INSERT, and a flag whose word I've edited is dropped. Keys follow vim's spell commands: `]s` and `[s` move between flags (wrapping round), and on the flag or word under the cursor:
+- `z=`: a numbered list of suggestions with definitions; a number puts that word in (no typing) and logs the miss just as `zw` does. `u` takes the text back; the log stays.
+- `zg`: the word is fine, into my personal dictionary. On a trap it passes for this text only. Only `zg` means "not a mistake".
+- `zw`: logs the word as my mistake. The command line asks `correct form:` and I type it (production, not recognition); it must be in the word list or my dictionary. It's logged (see `spell try` above) and replaces the word, undoably. `zw` works on any word, flagged or not, so a real-word slip can be logged too.
 
-- **Code vs prose:** never flag text in backticks or fenced code, identifier-shaped tokens (camelCase, snake_case, kebab-case, dotted paths), URLs, email addresses or file paths.
-- Save errors per 100 words for each writing session and each checked text. Over months, this is the honest measure of progress.
+Saving and closing: `:w` saves a draft in the ledger, or writes a file back with its line endings and final newline as they were; `:w <path>` saves stdin, or a copy, but won't overwrite another file that exists (E13; `:w!` does). A file counts as CRLF only when every line ends in CRLF; a mixed file is written back exactly as it was. `:q` refuses a file with unsaved changes (E37; `:q!` drops them), and so does Ctrl-c; a draft is saved first instead. `:e` of a file that doesn't exist starts it empty, and it's written with a final newline. `zw` without dictionary data only accepts a correction that is already one of my words. `spell try` with no dictionary data prints why and quits. A draft opens in INSERT, a file in NORMAL. `:draft` with a timer redraws every second so the statusline's minutes move.
+
+- **Code vs prose:** never flag text in backticks or fenced code, identifier-shaped tokens (camelCase, snake_case, kebab-case, dotted paths), URLs, email addresses or file paths. Also skipped: ALL-CAPS (ASAP) and anything with a digit (2nd). Kebab-case means three or more lower-case parts, so `up-to-date` is skipped too; a two-part word such as `well-recieved` is prose, checked part by part.
+- Save errors per 100 words for each writing session and each checked text. Over months, this is the honest measure of progress. One `writings` row per editor session, filled in when it closes:
+  - A checked text is measured only at its first check, before I fix anything: its prose words and its flags then. A draft, or a text that started empty, is measured as it ends: its final words and the flags of every check.
+  - errors: distinct flagged words (not a word, and traps) less those I passed with `zg`; americanisms: distinct Americanisms flagged, less those passed, a separate count in the same row, so real errors and register slips can be seen apart.
+  - A checked text keeps only its counts and two 64-bit hashes (FNV-1a), never its text: of the text as it came and as I last saved it. A text matching either hash of a finished session isn't measured again, so checking, fixing, saving and checking again measures it once. `spell check` prints the counts as it quits. A draft keeps its text.
 
 ## Progress (`:today`, `spell today`)
 
@@ -296,11 +304,11 @@ Repeat errors for a day = distinct words already in my error log before that day
   - `cards`: FSRS stability and difficulty, due day, last review day, reps, lapses, suspended, the day it was introduced. The card mode is derived, not stored.
   - `reviews`: at most one graded review per card per day, with the memory state before and after (the before-state lets a 1–4 override recompute it).
   - `attempts`: target, typed, correct, graded, context (practice / try / write / check / listen / test / seed; the "where", renamed because `where` is a reserved word in SQL), ops (JSON), labels (JSON, stable keys), time.
-  - `sessions` (`:test` runs are sessions), `writings` (word and error counts; the text only for drafts and the test, never for checked files), `daily` (dictation counts and seconds per plan block; store counts, not ratios), `plans` and `plan_days`, `test_words` (the 100-word list, picked once and stored), `user_dict`, `meta`.
+  - `sessions` (`:test` runs are sessions), `writings` (word and error counts; the text only for drafts and the test, never for checked files; a checked text's hash, so it's measured once), `daily` (dictation counts and seconds per plan block; store counts, not ratios), `plans` and `plan_days`, `test_words` (the 100-word list, picked once and stored), `user_dict`, `meta`.
   - `hidden_sentences`: the sentences I hid with `gx`, per word.
   - `error_log` is a view, including whether each word is fixed.
   - Every row with a date also stores its local day ('YYYY-MM-DD'), which turns at `day_starts`.
-- `lex.db` holds the dictionary data (word lists, variants, definitions, hyphenation patterns, example sentences). The app opens it read-only and it can be rebuilt at any time; `user_dict` stays in `ledger.db`.
+- `lex.db` holds the dictionary data (word lists with each word's count in the sentence corpora, variants, definitions, hyphenation patterns, example sentences). The app opens it read-only and it can be rebuilt at any time; `user_dict` stays in `ledger.db`.
 - **Dictionary data:** the Nix package builds `lex.db` at build time and `SPELL_DATA_DIR` points at it. Otherwise `spell data build <dir>` builds `$XDG_DATA_HOME/spell-ledger/lex.db` from files I downloaded myself and prints the URLs and licences (Open English WordNet is CC-BY 4.0; SCOWL/VarCon and the Hunspell en_GB dictionaries have their own permissive licences; the hyphenation patterns are MPL-2.0; Tatoeba's sentences are CC BY 2.0 FR; the Leipzig Corpora Collection is CC BY-NC 4.0, non-commercial only, so never ship it, or a `lex.db` built with it, in anything sold). The corpora are fetched at a pinned revision at build time only. Nothing imports implicitly, so `spell add` stays fast. Show the attributions in `:help about`.
 - WordNet's definitions are rewritten into British spelling when `lex.db` is built (VarCon's American → British forms, except spellings the British list also has, so "computer program" stays). With `spelling = "oxford"`, practice accepts VarCon's -ize form of any word, not only pack words.
 - The built-in packs work without this data. `:check`, `spell try` and definitions for captured words need it, and the app says so plainly when it's missing.

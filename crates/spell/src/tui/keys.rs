@@ -18,6 +18,10 @@ pub enum Context {
     Typing,
     /// The answer box in NORMAL mode.
     Answer,
+    /// The writing editor (`:draft`, `:e`, `spell check`) while typing.
+    WritingTyping,
+    /// The writing editor in NORMAL: the check keys.
+    Writing,
     /// The `:` command line and the `/` search line.
     Prompt,
     /// Practice screens without a box: Study before covering, the result, the summary.
@@ -36,9 +40,11 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order `:help` lists them.
-    pub const ALL: [Context; 9] = [
+    pub const ALL: [Context; 11] = [
         Context::Typing,
         Context::Answer,
+        Context::WritingTyping,
+        Context::Writing,
         Context::Card,
         Context::List,
         Context::Word,
@@ -56,6 +62,8 @@ impl Context {
             Context::List => "The :words list",
             Context::Word => "A word, opened from the list",
             Context::Progress => "Progress (:today)",
+            Context::WritingTyping => "Writing editor, typing (INSERT)",
+            Context::Writing => "Writing editor (NORMAL): :draft, :e, spell check",
             Context::Prompt => "Command line (:) and search (/)",
             Context::Help => "Help",
             Context::Everywhere => "Everywhere",
@@ -87,6 +95,11 @@ pub enum Action {
     Add,
     Syllables,
     HideSentence,
+    NextFlag,
+    PrevFlag,
+    Suggest,
+    GoodWord,
+    WrongWord,
     SwitchSpan,
     Run,
     Left,
@@ -115,7 +128,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, for looking names up.
-    const ALL: [Action; 44] = [
+    const ALL: [Action; 49] = [
         Action::Submit,
         Action::Normal,
         Action::CommandLine,
@@ -136,6 +149,11 @@ impl Action {
         Action::Add,
         Action::Syllables,
         Action::HideSentence,
+        Action::NextFlag,
+        Action::PrevFlag,
+        Action::Suggest,
+        Action::GoodWord,
+        Action::WrongWord,
         Action::SwitchSpan,
         Action::Run,
         Action::Left,
@@ -185,6 +203,11 @@ impl Action {
             Action::Add => "add",
             Action::Syllables => "syllables",
             Action::HideSentence => "hide_sentence",
+            Action::NextFlag => "next_flag",
+            Action::PrevFlag => "prev_flag",
+            Action::Suggest => "suggest",
+            Action::GoodWord => "good_word",
+            Action::WrongWord => "wrong_word",
             Action::SwitchSpan => "switch_span",
             Action::Run => "run",
             Action::Left => "left",
@@ -243,6 +266,13 @@ impl Action {
             Action::Add => "capture a word (opens :add)",
             Action::Syllables => "write my own split into syllables (a captured word)",
             Action::HideSentence => "never show this sentence again; show the next one",
+            Action::NextFlag => "the next flagged word",
+            Action::PrevFlag => "the previous flagged word",
+            Action::Suggest => "suggestions for the word; a number puts it in and logs my miss",
+            Action::GoodWord => "the word is fine: into my dictionary (a trap: this text only)",
+            Action::WrongWord => {
+                "log the word under the cursor as my mistake: I type the right form"
+            }
             Action::SwitchSpan => "today or this week",
             Action::Run => "run the command or search",
             Action::Left => "cursor left",
@@ -298,6 +328,7 @@ impl Default for Keymap {
     fn default() -> Self {
         use Action::*;
         use KeyCode::{BackTab, Backspace as Bs, Down as DownKey, End, Enter, Esc, Home, Tab};
+        let (writing_typing, writing) = (Context::WritingTyping, Context::Writing);
         let (typing, answer, card, list, word, progress, prompt, help, everywhere) = (
             Context::Typing,
             Context::Answer,
@@ -400,6 +431,34 @@ impl Default for Keymap {
             (progress, one('q'), Close),
             (progress, code(Esc), Close),
             (word, code(Esc), Close),
+            (writing_typing, code(Esc), Normal),
+            (
+                writing,
+                vec![Token::Key(Key::plain(']')), Token::Key(Key::plain('s'))],
+                NextFlag,
+            ),
+            (
+                writing,
+                vec![Token::Key(Key::plain('[')), Token::Key(Key::plain('s'))],
+                PrevFlag,
+            ),
+            (
+                writing,
+                vec![Token::Key(Key::plain('z')), Token::Key(Key::plain('='))],
+                Suggest,
+            ),
+            (
+                writing,
+                vec![Token::Key(Key::plain('z')), Token::Key(Key::plain('g'))],
+                GoodWord,
+            ),
+            (
+                writing,
+                vec![Token::Key(Key::plain('z')), Token::Key(Key::plain('w'))],
+                WrongWord,
+            ),
+            (writing, one(':'), CommandLine),
+            (writing, one('?'), Help),
             (prompt, code(Enter), Run),
             (prompt, code(Esc), Normal),
             (prompt, code(Bs), Backspace),
@@ -467,9 +526,10 @@ impl Keymap {
         let action = Action::from_name(rhs)
             .ok_or_else(|| format!("unknown action: {rhs} (see :help keys)"))?;
         let candidates: &[Context] = match mode {
-            "i" => &[Context::Typing],
+            "i" => &[Context::Typing, Context::WritingTyping],
             "n" => &[
                 Context::Answer,
+                Context::Writing,
                 Context::Card,
                 Context::List,
                 Context::Word,

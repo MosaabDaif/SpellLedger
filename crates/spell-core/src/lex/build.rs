@@ -243,13 +243,33 @@ pub fn build(
     if corpora.iter().any(|(path, _)| path.exists()) {
         let british = british_map(&lines, &ise.iter().map(String::as_str).collect());
         let mut picker = sentences::Picker::new(ise.iter().map(String::as_str));
+        // How often each word of either list occurs, in lower case.
+        let mut freq: HashMap<String, u32> = ise
+            .iter()
+            .chain(&ize)
+            .map(|w| (w.to_lowercase(), 0))
+            .collect();
         for (path, source) in corpora {
             if !path.exists() {
                 continue;
             }
             progress(&format!("{} sentences", source.name()));
             for line in read(path)?.lines() {
-                picker.offer(&britishise(line, &british), source);
+                let line = britishise(line, &british);
+                for token in sentences::tokens(&line) {
+                    if let Some(n) = freq.get_mut(&token.to_lowercase()) {
+                        *n += 1;
+                    }
+                }
+                picker.offer(&line, source);
+            }
+        }
+        let mut update = tx.prepare("UPDATE words SET freq = ?2 WHERE word = ?1")?;
+        for word in ise.iter().chain(&ize) {
+            if let Some(&n) = freq.get(&word.to_lowercase())
+                && n > 0
+            {
+                update.execute(params![word, n])?;
             }
         }
         let mut insert = tx.prepare(

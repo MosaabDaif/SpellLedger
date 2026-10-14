@@ -4,24 +4,6 @@ use super::*;
 use spell_core::lex::Lexicon;
 use spell_core::lex::build::{self, Sources};
 
-/// A temporary directory, removed when dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> TempDir {
-        let path = std::env::temp_dir().join(format!("spell-tui-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        TempDir(path)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// A tiny dictionary: colour/color, ephemeral with a definition and two sentences.
 fn lexicon(dir: &TempDir) -> Lexicon {
     let sources = Sources::in_dir(&dir.0);

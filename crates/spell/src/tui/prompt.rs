@@ -22,6 +22,8 @@ pub enum PromptKind {
     Mnemonic,
     /// `gs`: my split of a word into syllables.
     Syllables,
+    /// `zw`: the right form of the word I'm logging.
+    Correction,
 }
 
 impl PromptKind {
@@ -32,6 +34,7 @@ impl PromptKind {
             PromptKind::Search => "/",
             PromptKind::Mnemonic => "mnemonic: ",
             PromptKind::Syllables => "syllables: ",
+            PromptKind::Correction => "correct form: ",
         }
     }
 }
@@ -119,7 +122,7 @@ impl History {
             PromptKind::Command => &self.commands,
             PromptKind::Search => &self.searches,
             // Mnemonics are about one word each: no history.
-            PromptKind::Mnemonic | PromptKind::Syllables => &[],
+            PromptKind::Mnemonic | PromptKind::Syllables | PromptKind::Correction => &[],
         }
     }
 
@@ -127,7 +130,7 @@ impl History {
         match kind {
             PromptKind::Command => Some(&mut self.commands),
             PromptKind::Search => Some(&mut self.searches),
-            PromptKind::Mnemonic | PromptKind::Syllables => None,
+            PromptKind::Mnemonic | PromptKind::Syllables | PromptKind::Correction => None,
         }
     }
 }

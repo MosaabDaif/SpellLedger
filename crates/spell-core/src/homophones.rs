@@ -35,6 +35,28 @@ pub const SETS: &[&[&str]] = &[
     &["kerb", "curb"],
 ];
 
+/// The words `:check` flags as traps, for me to confirm. Not every word of [`SETS`]:
+/// their, its, to and than would be flagged in every sentence. These are the ones
+/// worth a second look: a noun/verb pair British English spells apart, a pair that
+/// sounds alike and means something else, and the one-word form of `every day`.
+pub const CHECK_TRAPS: &[&str] = &[
+    "loose",
+    "affect",
+    "effect",
+    "practice",
+    "practise",
+    "licence",
+    "license",
+    "principal",
+    "principle",
+    "stationary",
+    "stationery",
+    "complement",
+    "compliment",
+    "everyday",
+    "allot",
+];
+
 /// What tells the words of a set apart, by meaning. Pairs where the American
 /// spelling of one word is the British spelling of another (a kerb, to curb) need
 /// this more than a spelling rule: both are right, in their own sense.

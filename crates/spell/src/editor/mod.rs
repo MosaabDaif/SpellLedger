@@ -1,10 +1,10 @@
-//! A small vim-style modal editor: the answer and retype boxes.
+//! A small vim-style modal editor: the answer and retype boxes, and the writing editor.
 //!
-//! The buffer is lines, so the same code can grow into the multi-line writing editor;
-//! answer boxes are single-line (Enter belongs to the app, not the editor).
+//! Answer boxes are single-line (Enter belongs to the app, not the editor). The
+//! writing editor (`:draft`, `:e`, `spell check`) is the same editor with many lines.
 //!
-//! Deliberately missing: registers, yank and put. Nothing here ever touches the
-//! system clipboard (checked emails will pass through this editor one day).
+//! Yank and put use one internal register. Nothing here ever touches the system
+//! clipboard: checked emails pass through this editor.
 //!
 //! - `buffer`: the text, as lines of characters.
 //! - `motion`: where `w`, `e`, `f`, `iw` … go.
@@ -17,7 +17,7 @@ mod normal;
 use crossterm::event::KeyCode;
 
 pub use buffer::{Buffer, Pos};
-pub use normal::{INSERT_KEYS, NORMAL_KEYS};
+pub use normal::{INSERT_KEYS, NORMAL_KEYS, VISUAL_KEYS, WRITING_INSERT_KEYS, WRITING_KEYS};
 
 use crate::key::Key;
 use motion::Find;
@@ -27,6 +27,26 @@ pub enum EditMode {
     Normal,
     Insert,
     Replace,
+    /// `v`: a run of characters is selected.
+    Visual,
+    /// `V`: whole lines are selected.
+    VisualLine,
+}
+
+impl EditMode {
+    /// INSERT or REPLACE: keys type text. NORMAL and VISUAL take commands.
+    pub fn is_typing(self) -> bool {
+        matches!(self, EditMode::Insert | EditMode::Replace)
+    }
+}
+
+/// What `y`, `d`, `c` and `x` keep for `p`: the editor's own register.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Register {
+    /// Part of a line, or a run across lines: put after the cursor.
+    Chars(String),
+    /// Whole lines: put below the cursor's line.
+    Lines(String),
 }
 
 /// What the editor did with a key.
@@ -78,6 +98,19 @@ pub struct Editor {
     /// In REPLACE: for each character typed, the one it replaced (`None` if it was
     /// appended), so Backspace can put them back.
     replaced: Vec<Option<char>>,
+    /// The writing editor: Enter makes a new line, and `j`, `k`, `o` … work.
+    multi: bool,
+    register: Option<Register>,
+    /// The column `j` and `k` aim for, kept across short lines (vim's curswant).
+    want_col: Option<usize>,
+    /// In VISUAL: where the selection started.
+    anchor: Pos,
+    /// Lines on screen, for Ctrl-d and Ctrl-u (half of it).
+    page: usize,
+    /// `3o`: each repeat of the typed text goes on a line of its own.
+    repeat_on_new_line: bool,
+    /// A vertical motion (`j`, `k` …) just ran: keep `want_col` for the next one.
+    keep_want: bool,
 }
 
 impl Editor {
@@ -97,6 +130,13 @@ impl Editor {
             typed_from: 0,
             insert_count: 1,
             replaced: Vec::new(),
+            multi: false,
+            register: None,
+            want_col: None,
+            anchor: Pos::default(),
+            page: 20,
+            repeat_on_new_line: false,
+            keep_want: false,
         };
         // The box opens in INSERT: that first typing is a change like any other, so
         // `u` can undo it and `.` repeat it (as if it had started with `i`).
@@ -109,8 +149,82 @@ impl Editor {
         editor
     }
 
+    /// The writing editor, holding `text`, in NORMAL with the cursor at the start.
+    pub fn multi_line(text: &str) -> Editor {
+        let mut editor = Editor::single_line(|c| !c.is_control());
+        editor.buf = Buffer::from_text(text);
+        editor.multi = true;
+        editor.mode = EditMode::Normal;
+        editor.recording = None;
+        editor.undo.clear();
+        editor
+    }
+
     pub fn text(&self) -> String {
         self.buf.text()
+    }
+
+    pub fn buffer(&self) -> &Buffer {
+        &self.buf
+    }
+
+    /// What VISUAL selects: the first and last positions (both included), and whether
+    /// it's whole lines.
+    pub fn selection(&self) -> Option<(Pos, Pos, bool)> {
+        let lines = match self.mode {
+            EditMode::Visual => false,
+            EditMode::VisualLine => true,
+            _ => return None,
+        };
+        let (a, b) = (self.anchor.min(self.cursor), self.anchor.max(self.cursor));
+        Some((a, b, lines))
+    }
+
+    /// How many lines the editor shows, for Ctrl-d and Ctrl-u.
+    pub fn set_page(&mut self, lines: usize) {
+        self.page = lines.max(2);
+    }
+
+    /// Moves the cursor (`]s` going to a flag). Only in NORMAL.
+    pub fn set_cursor(&mut self, pos: Pos) {
+        if self.mode == EditMode::Normal {
+            self.cursor = pos;
+            self.want_col = None;
+            self.clamp_normal();
+        }
+    }
+
+    /// Replaces `start..end` on one line with `text`, as one change `u` can undo
+    /// (`z=` and `zw` correcting a word). The cursor goes to its start.
+    pub fn replace(&mut self, start: Pos, end: Pos, text: &str) {
+        self.begin_change();
+        self.buf.delete(start, end);
+        self.buf.insert_text(start, text);
+        self.cursor = start;
+        self.clamp_normal();
+        self.end_change();
+    }
+
+    /// A paste from the terminal in INSERT: typed in at the cursor as it is (the
+    /// terminal's paste, never read from the clipboard by us).
+    pub fn paste(&mut self, text: &str) {
+        if !self.multi || self.mode != EditMode::Insert {
+            return;
+        }
+        let text: String = text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .chars()
+            .filter(|&c| c == '\n' || !c.is_control())
+            .collect();
+        self.cursor = self.buf.insert_text(self.cursor, &text);
+        // Part of the change being typed, so `.` and a count repeat it too.
+        if let Some(change) = &mut self.recording {
+            change.keys.extend(text.chars().map(|c| match c {
+                '\n' => Key::code(KeyCode::Enter),
+                c => Key::plain(c),
+            }));
+        }
     }
 
     pub fn mode(&self) -> EditMode {
@@ -139,7 +253,7 @@ impl Editor {
     /// Feeds one key to the editor.
     pub fn handle(&mut self, key: Key) -> Outcome {
         match self.mode {
-            EditMode::Normal => self.normal(key),
+            EditMode::Normal | EditMode::Visual | EditMode::VisualLine => self.normal(key),
             EditMode::Insert | EditMode::Replace => self.typing(key),
         }
     }
@@ -149,6 +263,10 @@ impl Editor {
     pub fn escape(&mut self) {
         match self.mode {
             EditMode::Normal => self.cancel_pending(),
+            EditMode::Visual | EditMode::VisualLine => {
+                self.cancel_pending();
+                self.mode = EditMode::Normal;
+            }
             EditMode::Insert | EditMode::Replace => {
                 self.typing(Key::ESC);
             }
@@ -164,6 +282,10 @@ impl Editor {
         let line_len = self.buf.line_len(self.cursor.line);
         match (key.code, key.ctrl) {
             (KeyCode::Esc, _) => self.finish_insert(),
+            (KeyCode::Enter, false) if self.multi => {
+                self.cursor = self.buf.insert_text(self.cursor, "\n");
+                self.replaced.clear();
+            }
             (KeyCode::Backspace, false) | (KeyCode::Char('h'), true) => self.backspace(),
             (KeyCode::Char('w'), true) => {
                 let start = word_start_before(self.buf.line(self.cursor.line), self.cursor.col);
@@ -183,10 +305,34 @@ impl Editor {
                     self.buf.delete(self.cursor, next);
                 }
             }
-            (KeyCode::Left, false) => self.cursor.col = self.cursor.col.saturating_sub(1),
-            (KeyCode::Right, false) => self.cursor.col = (self.cursor.col + 1).min(line_len),
-            (KeyCode::Home, false) => self.cursor.col = 0,
-            (KeyCode::End, false) => self.cursor.col = line_len,
+            // Moving forgets what REPLACE's Backspace would put back: it belongs to
+            // the letters typed where the cursor was.
+            (KeyCode::Left, false) => {
+                self.cursor.col = self.cursor.col.saturating_sub(1);
+                self.replaced.clear();
+            }
+            (KeyCode::Right, false) => {
+                self.cursor.col = (self.cursor.col + 1).min(line_len);
+                self.replaced.clear();
+            }
+            (KeyCode::Up, false) if self.multi && self.cursor.line > 0 => {
+                self.cursor.line -= 1;
+                self.cursor = self.buf.clamp(self.cursor);
+                self.replaced.clear();
+            }
+            (KeyCode::Down, false) if self.multi => {
+                self.cursor.line += 1;
+                self.cursor = self.buf.clamp(self.cursor);
+                self.replaced.clear();
+            }
+            (KeyCode::Home, false) => {
+                self.cursor.col = 0;
+                self.replaced.clear();
+            }
+            (KeyCode::End, false) => {
+                self.cursor.col = line_len;
+                self.replaced.clear();
+            }
             (KeyCode::Char(c), false) => {
                 if (self.accept)(c) {
                     self.type_char(c);
@@ -212,6 +358,13 @@ impl Editor {
 
     fn backspace(&mut self) {
         if self.cursor.col == 0 {
+            // At a line's start, join it to the line above (not in REPLACE).
+            if self.multi && self.cursor.line > 0 && self.mode == EditMode::Insert {
+                let line = self.cursor.line - 1;
+                let end = Pos::new(line, self.buf.line_len(line));
+                self.buf.delete(end, self.cursor);
+                self.cursor = end;
+            }
             return;
         }
         if self.mode == EditMode::Replace {
@@ -237,6 +390,7 @@ impl Editor {
 
     fn finish_insert(&mut self) {
         self.repeat_insert();
+        self.want_col = None;
         self.mode = EditMode::Normal;
         self.replaced.clear();
         // Like vim, leaving INSERT puts the cursor on the last character typed.
@@ -251,6 +405,7 @@ impl Editor {
     /// `3ix<Esc>`: the text typed goes in `insert_count` times in all.
     fn repeat_insert(&mut self) {
         let count = std::mem::replace(&mut self.insert_count, 1);
+        let new_lines = std::mem::take(&mut self.repeat_on_new_line);
         let Some(change) = &self.recording else {
             return;
         };
@@ -259,6 +414,9 @@ impl Editor {
         let typed: Vec<Key> = change.keys[self.typed_from.min(end)..end].to_vec();
         let recording = self.recording.take();
         for _ in 1..count {
+            if new_lines {
+                self.typing(Key::code(KeyCode::Enter));
+            }
             for &key in &typed {
                 self.typing(key);
             }

@@ -144,6 +144,44 @@ pub fn first_non_blank(buf: &Buffer, line: usize) -> Pos {
     Pos::new(line, col)
 }
 
+/// A line with nothing but blanks: it separates paragraphs.
+fn is_blank_line(buf: &Buffer, line: usize) -> bool {
+    buf.line(line).iter().all(|c| c.is_whitespace())
+}
+
+/// `}`: the blank line after the `count`th paragraph, or the end of the text.
+pub fn paragraph_forward(buf: &Buffer, pos: Pos, count: usize) -> Pos {
+    let last = buf.line_count() - 1;
+    let mut line = pos.line;
+    for _ in 0..count {
+        while line < last && is_blank_line(buf, line) {
+            line += 1;
+        }
+        while line < last && !is_blank_line(buf, line) {
+            line += 1;
+        }
+    }
+    if is_blank_line(buf, line) && line != pos.line {
+        Pos::new(line, 0)
+    } else {
+        Pos::new(last, buf.line_len(last))
+    }
+}
+
+/// `{`: the blank line before the `count`th paragraph back, or the start.
+pub fn paragraph_back(buf: &Buffer, pos: Pos, count: usize) -> Pos {
+    let mut line = pos.line;
+    for _ in 0..count {
+        while line > 0 && is_blank_line(buf, line) {
+            line -= 1;
+        }
+        while line > 0 && !is_blank_line(buf, line) {
+            line -= 1;
+        }
+    }
+    Pos::new(line, 0)
+}
+
 /// The four ways to find a character on the line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Find {
@@ -336,6 +374,20 @@ mod tests {
         assert_eq!(word_back(&b, at(6), 5, false), Some(at(0)));
         assert_eq!(word_end(&b, at(0), 9, false), Some(at(7)));
         assert_eq!(word_end(&b, at(7), 1, false), None, "nothing to move to");
+    }
+
+    #[test]
+    fn paragraphs() {
+        let b = buf("one\ntwo\n\nthree\n\nfour");
+        assert_eq!(paragraph_forward(&b, at(1), 1), Pos::new(2, 0));
+        assert_eq!(paragraph_forward(&b, at(0), 2), Pos::new(4, 0));
+        assert_eq!(
+            paragraph_forward(&b, Pos::new(5, 0), 1),
+            Pos::new(5, 4),
+            "the end"
+        );
+        assert_eq!(paragraph_back(&b, Pos::new(3, 2), 1), Pos::new(2, 0));
+        assert_eq!(paragraph_back(&b, Pos::new(3, 2), 2), Pos::new(0, 0));
     }
 
     #[test]

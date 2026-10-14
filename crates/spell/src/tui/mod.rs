@@ -14,6 +14,7 @@ mod terminal;
 mod theme;
 pub mod today;
 mod words;
+mod writing;
 
 use std::time::Instant;
 
@@ -23,7 +24,7 @@ pub use app::{App, Setup, Start};
 pub use theme::no_color_from_env;
 
 /// Runs the app until it quits. The terminal is restored however this returns.
-pub fn run(mut app: App) -> anyhow::Result<()> {
+pub fn run(app: &mut App) -> anyhow::Result<()> {
     let (mut term, _guard) = terminal::enter()?;
     let mut shape = None;
     loop {
@@ -46,7 +47,11 @@ pub fn run(mut app: App) -> anyhow::Result<()> {
                     app.tick(Instant::now());
                 }
             }
-            None => app.handle_event(event::read()?),
+            // A draft's timer redraws every second; otherwise wait for a key.
+            None => match app.redraw_every() {
+                Some(every) if !event::poll(every)? => {}
+                _ => app.handle_event(event::read()?),
+            },
         }
         if app.should_quit() {
             return Ok(());

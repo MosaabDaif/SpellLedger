@@ -39,6 +39,14 @@ pub struct Theme {
     pub meter: Style,
     /// Misspellings in the progress view: misses, ✗, the slips bars. The only red there.
     pub miss: Style,
+    pub mode_visual: Style,
+    /// The VISUAL selection.
+    pub selection: Style,
+    /// `:check` flags, underlined so colour isn't the only sign: not a word (red),
+    /// an Americanism, a homophone or one-word/two-word trap.
+    pub flag_error: Style,
+    pub flag_american: Style,
+    pub flag_trap: Style,
 }
 
 /// True when `NO_COLOR` is set to anything but the empty string (see no-color.org).
@@ -63,6 +71,7 @@ impl Theme {
             Mode::Normal => self.mode_normal,
             Mode::Insert => self.mode_insert,
             Mode::Replace => self.mode_replace,
+            Mode::Visual | Mode::VisualLine => self.mode_visual,
             Mode::Command | Mode::Search => self.mode_command,
         }
     }
@@ -99,6 +108,17 @@ impl Theme {
                 .add_modifier(Modifier::CROSSED_OUT),
             meter: Style::new().fg(Color::Green),
             miss: Style::new().fg(Color::Red),
+            mode_visual: badge(Color::Magenta),
+            selection: Style::new().add_modifier(Modifier::REVERSED),
+            flag_error: Style::new()
+                .fg(Color::Red)
+                .add_modifier(Modifier::UNDERLINED),
+            flag_american: Style::new()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::UNDERLINED),
+            flag_trap: Style::new()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::UNDERLINED),
         }
     }
 
@@ -135,6 +155,11 @@ impl Theme {
             bad: Style::new().fg(RED).add_modifier(Modifier::CROSSED_OUT),
             meter: Style::new().fg(GREEN),
             miss: Style::new().fg(RED),
+            mode_visual: badge(MAUVE),
+            selection: Style::new().fg(TEXT).bg(SURFACE0),
+            flag_error: Style::new().fg(RED).add_modifier(Modifier::UNDERLINED),
+            flag_american: Style::new().fg(YELLOW).add_modifier(Modifier::UNDERLINED),
+            flag_trap: Style::new().fg(BLUE).add_modifier(Modifier::UNDERLINED),
         }
     }
 
@@ -160,6 +185,15 @@ impl Theme {
             bad: Style::new().add_modifier(Modifier::CROSSED_OUT),
             meter: Style::new().add_modifier(Modifier::BOLD),
             miss: Style::new().add_modifier(Modifier::BOLD),
+            mode_visual: badge,
+            selection: reversed,
+            flag_error: Style::new()
+                .add_modifier(Modifier::UNDERLINED)
+                .add_modifier(Modifier::BOLD),
+            flag_american: Style::new().add_modifier(Modifier::UNDERLINED),
+            flag_trap: Style::new()
+                .add_modifier(Modifier::UNDERLINED)
+                .add_modifier(Modifier::DIM),
         }
     }
 }
@@ -168,7 +202,7 @@ impl Theme {
 mod tests {
     use super::*;
 
-    fn all(t: &Theme) -> [Style; 17] {
+    fn all(t: &Theme) -> [Style; 22] {
         [
             t.text,
             t.dim,
@@ -187,6 +221,11 @@ mod tests {
             t.bad,
             t.meter,
             t.miss,
+            t.mode_visual,
+            t.selection,
+            t.flag_error,
+            t.flag_american,
+            t.flag_trap,
         ]
     }
 
