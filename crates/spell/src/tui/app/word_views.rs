@@ -37,6 +37,12 @@ impl App {
         if self.word.take().is_some() {
             return self.reload_words();
         }
+        if self.report.take().is_some() {
+            return;
+        }
+        if self.plan_view.is_some() {
+            return self.close_plan();
+        }
         if self.progress.take().is_some() {
             return;
         }

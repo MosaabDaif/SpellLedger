@@ -157,10 +157,10 @@ pub const COMMANDS: &[CommandInfo] = &[
     cmd(
         "test",
         2,
-        "",
-        "the fixed 100-word test",
+        "[report]",
+        "the fixed 100-word test, or its report",
         Command::Test,
-        Some("M6"),
+        None,
         Complete::Nothing,
     ),
     cmd(
@@ -247,7 +247,7 @@ pub const COMMANDS: &[CommandInfo] = &[
         "[start|stop]",
         "the optional 14-day plan",
         Command::Plan,
-        Some("M6"),
+        None,
         Complete::Nothing,
     ),
     cmd(
@@ -265,7 +265,7 @@ pub const COMMANDS: &[CommandInfo] = &[
         "csv <path>",
         "export my words as CSV",
         Command::Export,
-        Some("M6"),
+        None,
         Complete::Paths,
     ),
     cmd(
@@ -274,7 +274,7 @@ pub const COMMANDS: &[CommandInfo] = &[
         "csv <path>",
         "import words from CSV",
         Command::Import,
-        Some("M6"),
+        None,
         Complete::Paths,
     ),
     cmd(

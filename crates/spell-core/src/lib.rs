@@ -11,9 +11,11 @@
 //! Text checking arrives in later milestones (see SPEC.md).
 
 pub mod align;
+pub mod backup;
 pub mod capture;
 pub mod check;
 pub mod cloze;
+pub mod csv;
 pub mod day;
 pub mod db;
 pub mod grade;
@@ -26,6 +28,7 @@ pub mod options;
 pub mod packs;
 pub mod paths;
 pub mod phonetic;
+pub mod plan;
 pub mod practice;
 pub mod progress;
 pub mod proof;
@@ -33,6 +36,7 @@ pub mod scheduler;
 pub mod seed;
 pub mod status;
 pub mod suggest;
+pub mod test;
 pub mod variants;
 pub mod words;
 pub mod writing;

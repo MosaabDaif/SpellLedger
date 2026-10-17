@@ -56,6 +56,9 @@ pub struct DraftPlace {
     pub first_words: Option<usize>,
     /// It had flags on screen: they're found again.
     pub checked: bool,
+    /// `:test`'s writing task, for this run.
+    #[serde(default)]
+    pub test_run: Option<i64>,
 }
 
 /// How a file ends its lines, so saving changes only what I changed.
@@ -125,6 +128,8 @@ pub struct Writing {
     scroll: usize,
     /// Opened by `spell check`: closing it quits the app.
     pub close_quits: bool,
+    /// `:test`'s writing task, for this run: closing it with `:q` ends the test.
+    pub test_run: Option<i64>,
 }
 
 impl Writing {
@@ -142,6 +147,7 @@ impl Writing {
             dismissed: HashSet::new(),
             scroll: 0,
             close_quits: false,
+            test_run: None,
         }
     }
 
@@ -159,6 +165,35 @@ impl Writing {
         );
         draft.measure_at_end = true;
         draft
+    }
+
+    /// `:test`'s writing task: a draft aiming at its words, with `body` already written
+    /// (an unfinished task picked up again), ready to type at its end.
+    pub fn test_task(run: i64, writing_id: i64, body: &str, now: Timestamp) -> Writing {
+        let mut editor = Editor::multi_line(body);
+        let last = editor.buffer().line_count() - 1;
+        let end = editor.buffer().line_len(last);
+        editor.return_to(Spot {
+            line: last,
+            col: end,
+            typing: true,
+        });
+        let targets = Targets {
+            words: Some(spell_core::test::WRITING_WORDS),
+            secs: None,
+        };
+        let mut task = Writing::new(
+            editor,
+            Source::Draft {
+                targets,
+                started: now,
+            },
+            body.to_string(),
+        );
+        task.writing_id = Some(writing_id);
+        task.measure_at_end = true;
+        task.test_run = Some(run);
+        task
     }
 
     /// What resuming keeps of a draft: all of it, unsaved changes too, since it's my own
@@ -189,6 +224,7 @@ impl Writing {
             dismissed: sorted(&self.dismissed),
             first_words: self.first_words,
             checked: !self.flags.is_empty(),
+            test_run: self.test_run,
         })
     }
 
@@ -213,6 +249,7 @@ impl Writing {
         draft.accepted = place.accepted.into_iter().collect();
         draft.dismissed = place.dismissed.into_iter().collect();
         draft.first_words = place.first_words;
+        draft.test_run = place.test_run;
         draft
     }
 
@@ -253,6 +290,7 @@ impl Writing {
     /// The statusline's name for it.
     pub fn name(&self) -> String {
         match &self.source {
+            Source::Draft { .. } if self.test_run.is_some() => "test writing".into(),
             Source::Draft { .. } => "draft".into(),
             Source::File { path, .. } => path
                 .file_name()

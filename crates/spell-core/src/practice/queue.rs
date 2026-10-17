@@ -49,9 +49,12 @@ pub enum Selection {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Limits {
+pub struct Limits<'a> {
     pub session_size: u32,
     pub new_per_day: u32,
+    /// The 14-day plan's pack for today: its words come first among new ones, after
+    /// my captures.
+    pub plan_pack: Option<&'a str>,
 }
 
 /// How a batch was filled.
@@ -142,7 +145,7 @@ pub fn build(
         | Selection::Label(_) => size,
     };
     let room = size.saturating_sub(words.len()).min(new_allowed);
-    let unseen_new: Vec<i64> = new_words(conn, pack)?
+    let unseen_new: Vec<i64> = new_words(conn, pack, limits.plan_pack)?
         .into_iter()
         .filter(|id| !seen.contains(id))
         .collect();
@@ -294,9 +297,14 @@ fn urgency(stability: Option<f64>, last_review: Option<Date>, today: Date) -> f6
 
 /// New words in the order they're introduced: captures (oldest first), then other
 /// words I added, then the built-in packs in order.
-fn new_words(conn: &Connection, pack: Option<&str>) -> rusqlite::Result<Vec<i64>> {
+fn new_words(
+    conn: &Connection,
+    pack: Option<&str>,
+    plan_pack: Option<&str>,
+) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare(
-        "SELECT w.id, w.headword, w.origin, w.captured_at, w.created_at
+        "SELECT w.id, w.headword, w.origin, w.captured_at, w.created_at,
+                EXISTS (SELECT 1 FROM json_each(w.tags) WHERE value = ?2)
          FROM cards c JOIN words w ON w.id = c.word_id
          WHERE w.deleted_at IS NULL AND c.suspended = 0
            AND c.stability IS NULL AND c.due_day IS NULL
@@ -310,22 +318,26 @@ fn new_words(conn: &Connection, pack: Option<&str>) -> rusqlite::Result<Vec<i64>
         .map(|(i, w)| (w.headword.as_str(), i))
         .collect();
     let mut words: Vec<(u8, i64, i64)> = stmt
-        .query_map([pack], |r| {
+        .query_map(params![pack, plan_pack], |r| {
             let id: i64 = r.get(0)?;
             let headword: String = r.get(1)?;
             let origin: String = r.get(2)?;
             let captured_at: Option<i64> = r.get(3)?;
             let at: i64 = r.get(4)?;
-            // Anything I captured comes first, even a built-in word I met while reading.
+            let in_plan: bool = r.get(5)?;
+            // Anything I captured comes first, even a built-in word I met while reading;
+            // then the plan's pack for today.
             if let Some(captured_at) = captured_at {
                 return Ok((0, captured_at, id));
             }
+            let place = position.get(headword.as_str()).map(|&i| i as i64);
             Ok(match origin.as_str() {
-                o if o.starts_with("builtin") => match position.get(headword.as_str()) {
-                    Some(&i) => (2, i as i64, id),
-                    None => (3, at, id),
+                _ if in_plan => (1, place.unwrap_or(at), id),
+                o if o.starts_with("builtin") => match place {
+                    Some(i) => (3, i, id),
+                    None => (4, at, id),
                 },
-                _ => (1, at, id),
+                _ => (2, at, id),
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -341,10 +353,11 @@ mod tests {
 
     const TODAY: Date = date(2026, 10, 13);
 
-    fn limits(session_size: u32, new_per_day: u32) -> Limits {
+    fn limits(session_size: u32, new_per_day: u32) -> Limits<'static> {
         Limits {
             session_size,
             new_per_day,
+            plan_pack: None,
         }
     }
 
@@ -468,6 +481,26 @@ mod tests {
         assert_eq!(
             f.build(limits(20, 3), &Selection::Daily, &[]).words.len(),
             2
+        );
+    }
+
+    #[test]
+    fn the_plans_pack_comes_after_captures_and_before_other_new_words() {
+        let f = Fixture::new();
+        let other = f.word("colour", "builtin", "[]");
+        let planned = f.word("travelling", "builtin", "[\"double-l\"]");
+        let captured = f.word("ephemeral", "capture", "[]");
+        f.ledger
+            .conn()
+            .execute("UPDATE words SET captured_at = 1 WHERE id = ?1", [captured])
+            .unwrap();
+        let limits = Limits {
+            plan_pack: Some("double-l"),
+            ..limits(20, 10)
+        };
+        assert_eq!(
+            f.build(limits, &Selection::Daily, &[]).words,
+            vec![captured, planned, other]
         );
     }
 

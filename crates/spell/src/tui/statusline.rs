@@ -20,6 +20,8 @@ pub struct Status {
     pub counts: StatusCounts,
     /// Keys typed so far of an unfinished sequence, such as `g` before `gg`.
     pub pending: String,
+    /// The plan's day, while a plan runs.
+    pub plan_day: Option<u32>,
 }
 
 pub fn render(status: &Status, theme: &Theme, area: Rect, buf: &mut Buffer) {
@@ -38,6 +40,9 @@ pub fn render(status: &Status, theme: &Theme, area: Rect, buf: &mut Buffer) {
         (" │ ", format!("✗ {}", c.misses_today), 2),
         (" │ ", format!("{}/7d", c.days_practised), 3),
     ];
+    if let Some(n) = status.plan_day {
+        segments.insert(1, (" │ ", format!("plan day {n}"), 2));
+    }
     let badge = format!(" {} ", status.mode.label());
     let pending = if status.pending.is_empty() {
         0
@@ -116,6 +121,7 @@ mod tests {
                 days_practised: 5,
             },
             pending: "<leader>".into(),
+            plan_day: None,
         }
     }
 
@@ -132,6 +138,7 @@ mod tests {
                 days_practised: 5,
             },
             pending: "g".into(),
+            plan_day: None,
         };
         let line = rendered(&status, 64);
         let left = " INSERT │ practice 3/20 │ due 12 · new 5 │ ✗ 2 │ 5/7d";

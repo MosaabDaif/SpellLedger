@@ -313,6 +313,18 @@ As built (M5):
 
 Repeat errors for a day = distinct words already in my error log before that day that I misspelt again that day.
 
+**As built (M6).**
+
+- **Plan days count days I practised.** `:plan start` makes today day 1; day N moves on the first time I answer a card or a test word on a new day. Missing days skips nothing, and a test day (1, 7, 14) stays until its test is done, so the tests come after 1, 7 and 14 practised days. `:plan stop` ends it early.
+- **Each day's pattern:** days 2–6 drill the British-forms packs (01–05), days 8–12 the spelling-rules packs (06–10), day 13 my most frequent slip, and days 1, 7 and 14 the test, which replaces the pattern block.
+- **`:plan`** lists the five blocks with ○ / ◐ / ● and minutes: ◐ from one minute, ● at the block's lower bound. `j`/`k` move and Enter starts one: reviews (the daily queue), the pattern (a rule card with the pack's rule, or the slip's tip, and two words with examples; Enter drills them), writing (`:draft 15m`), log errors (says how). Listening says it arrives in M7.
+- **Minutes** are active time: each gap of up to a minute between keys counts for the block on screen (practice of a pack or slip and the test count as the pattern; the daily queue as reviews; a draft as writing; a checked file or `:try` as logging errors), added to `daily` every 15 seconds, on a change of block and on quitting. Counted whether or not a plan runs.
+- While a plan runs, `new_per_day` is at least 15, the day's pack comes right after my captures among new words, practice sessions record the plan day, and the statusline shows `plan day N`. Day 14's finished test shows the report and ends the plan.
+- **`:test`** picks its 100 words once into `test_words`: the packs in order, each pack's words sorted by a fixed hash (FNV-1a) of the headword, taken in turn from every pack. A run is a `sessions` row of kind `test`, finished only when its writing task is done; `:test` carries on an unfinished run at its next word, and `:q` pauses it.
+- **Measure only, the same conditions every run:** each card shows the definition and the built-in example with the word gapped; no hints, no `K`, no proof marks, no retype, no audio. Enter saves a graded `test` attempt (no review: the schedule doesn't change, a new word stays new, and a card's mode ignores test answers) and shows only ✓ or ✗. A miss joins my error log at once.
+- **The writing task** (300 words, the same prompt every run) opens after the 100th word; its text is kept, as a draft's is. Only `:q`, `:wq` or `:x` end it (and the run); anything else that would close it is refused, and quitting the app keeps it for next time.
+- **The report** (after a run, and `:test report`) puts every finished run side by side: score, score per pack, errors per 100 words in the writing task, repeat errors on its day, and words fixed or regressed since the run before (named for the latest). Then the run's misses with their proof marks and labels.
+
 ## Listening (optional, last milestone)
 
 - `:listen`: text-to-speech reads a sentence from pack sentences, my captured sentences, or a plain-text file (`:listen <file>`). I type it and press `Enter`, then see word-by-word proof marks. `zw` logs a missed word. In NORMAL, Space replays and `-`/`+` change the speed.
@@ -335,7 +347,8 @@ Repeat errors for a day = distinct words already in my error log before that day
 - **Dictionary data:** the Nix package builds `lex.db` at build time and `SPELL_DATA_DIR` points at it. Otherwise `spell data build <dir>` builds `$XDG_DATA_HOME/spell-ledger/lex.db` from files I downloaded myself and prints the URLs and licences (Open English WordNet is CC-BY 4.0; SCOWL/VarCon and the Hunspell en_GB dictionaries have their own permissive licences; the hyphenation patterns are MPL-2.0; Tatoeba's sentences are CC BY 2.0 FR; the Leipzig Corpora Collection is CC BY-NC 4.0, non-commercial only, so never ship it, or a `lex.db` built with it, in anything sold). The corpora are fetched at a pinned revision at build time only. Nothing imports implicitly, so `spell add` stays fast. Show the attributions in `:help about`.
 - WordNet's definitions are rewritten into British spelling when `lex.db` is built (VarCon's American → British forms, except spellings the British list also has, so "computer program" stays). With `spelling = "oxford"`, practice accepts VarCon's -ize form of any word, not only pack words.
 - The built-in packs work without this data. `:check`, `spell try` and definitions for captured words need it, and the app says so plainly when it's missing.
-- `:export csv` and `:import csv` (word, definition, sentence, tip). `spell backup` writes a JSON backup.
+- `:export csv <path>` and `:import csv <path>` (word, definition, sentence, tip; RFC 4180, parsed in-house). Export writes the words I added myself, with my first sentence, and never overwrites a file. Import adds new words as captures (first among new words); a word already mine keeps what it has, gaining only a missing definition or tip and the sentence (up to 3 of mine). With dictionary data, an American spelling becomes British and a word not in the British list is skipped and named.
+- **Backups** are copies made with `VACUUM INTO` (consistent while the app runs; restore by copying one back over `ledger.db`). The app makes one the first time it opens each day, in `$XDG_DATA_HOME/spell-ledger/backups/ledger-YYYY-MM-DD.db`, keeping the last 7; `spell backup <path>` makes one by hand. `lex.db` is never backed up: it can be rebuilt.
 
 ## Built-in packs (ship as data in `spell-core`)
 

@@ -87,10 +87,10 @@ pub fn start(
     Ok(Some(conn.last_insert_rowid()))
 }
 
-/// `:w` on a draft: its text, kept in the ledger.
+/// `:w` on a draft (or `:test`'s writing task): its text, kept in the ledger.
 pub fn save_draft(conn: &Connection, id: i64, body: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE writings SET body = ?2 WHERE id = ?1 AND kind = 'write'",
+        "UPDATE writings SET body = ?2 WHERE id = ?1 AND kind IN ('write', 'test')",
         params![id, body],
     )?;
     Ok(())
@@ -138,7 +138,7 @@ pub fn finish(
 pub fn reopen(conn: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
     let body: Option<Option<String>> = conn
         .query_row(
-            "SELECT body FROM writings WHERE id = ?1 AND kind = 'write'",
+            "SELECT body FROM writings WHERE id = ?1 AND kind IN ('write', 'test')",
             [id],
             |r| r.get(0),
         )

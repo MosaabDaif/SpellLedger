@@ -34,6 +34,14 @@ pub enum Context {
     Word,
     /// The progress view (`:today`).
     Progress,
+    /// A `:test` card while typing.
+    TestTyping,
+    /// A `:test` card in NORMAL.
+    Test,
+    /// The test report.
+    Report,
+    /// The plan (`:plan`): today's blocks, or the rule card.
+    Plan,
     /// The `:help` overlay.
     Help,
     /// Checked before every other context.
@@ -42,7 +50,7 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order `:help` lists them.
-    pub const ALL: [Context; 12] = [
+    pub const ALL: [Context; 16] = [
         Context::Typing,
         Context::Answer,
         Context::WritingTyping,
@@ -52,6 +60,10 @@ impl Context {
         Context::List,
         Context::Word,
         Context::Progress,
+        Context::TestTyping,
+        Context::Test,
+        Context::Report,
+        Context::Plan,
         Context::Prompt,
         Context::Help,
         Context::Everywhere,
@@ -65,6 +77,10 @@ impl Context {
             Context::List => "The :words list",
             Context::Word => "A word, opened from the list",
             Context::Progress => "Progress (:today)",
+            Context::TestTyping => "A :test card, typing (INSERT)",
+            Context::Test => "A :test card (NORMAL)",
+            Context::Report => "The test report (:test report)",
+            Context::Plan => "The 14-day plan (:plan)",
             Context::WritingTyping => "Writing editor, typing (INSERT)",
             Context::Writing => "Writing editor (NORMAL): :draft, :e, spell check",
             Context::Learning => "The learning list (NORMAL): :learning, spell learn",
@@ -108,6 +124,8 @@ pub enum Action {
     NextPanel,
     PrevPanel,
     Drill,
+    /// `:plan`: start the block under the cursor.
+    StartBlock,
     Run,
     Left,
     Right,
@@ -135,7 +153,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, for looking names up.
-    const ALL: [Action; 52] = [
+    const ALL: [Action; 53] = [
         Action::Submit,
         Action::Normal,
         Action::CommandLine,
@@ -165,6 +183,7 @@ impl Action {
         Action::NextPanel,
         Action::PrevPanel,
         Action::Drill,
+        Action::StartBlock,
         Action::Run,
         Action::Left,
         Action::Right,
@@ -222,6 +241,7 @@ impl Action {
             Action::NextPanel => "next_panel",
             Action::PrevPanel => "prev_panel",
             Action::Drill => "drill",
+            Action::StartBlock => "start_block",
             Action::Run => "run",
             Action::Left => "left",
             Action::Right => "right",
@@ -290,6 +310,9 @@ impl Action {
             Action::NextPanel => "the next panel: words, slips, repeat offenders",
             Action::PrevPanel => "the panel before",
             Action::Drill => "on a slip: drill it now; on a repeat offender: open the word",
+            Action::StartBlock => {
+                "start the block under the cursor (the pattern shows its rule card first)"
+            }
             Action::Run => "run the command or search",
             Action::Left => "cursor left",
             Action::Right => "cursor right",
@@ -346,6 +369,8 @@ impl Default for Keymap {
         use KeyCode::{BackTab, Backspace as Bs, Down as DownKey, End, Enter, Esc, Home, Tab};
         let (writing_typing, writing) = (Context::WritingTyping, Context::Writing);
         let learning = Context::Learning;
+        let (test_typing, test) = (Context::TestTyping, Context::Test);
+        let (report, plan) = (Context::Report, Context::Plan);
         let (typing, answer, card, list, word, progress, prompt, help, everywhere) = (
             Context::Typing,
             Context::Answer,
@@ -452,6 +477,33 @@ impl Default for Keymap {
             (progress, one('?'), Help),
             (progress, one('q'), Close),
             (progress, code(Esc), Close),
+            // The test: Enter answers, and nothing else helps (no hints, no K).
+            (test_typing, code(Enter), Submit),
+            (test_typing, code(Esc), Normal),
+            (test, code(Enter), Submit),
+            (test, one(':'), CommandLine),
+            (test, one('?'), Help),
+            (report, one('j'), Down),
+            (report, code(DownKey), Down),
+            (report, one('k'), Up),
+            (report, code(KeyCode::Up), Up),
+            (report, ctrl('d'), HalfPageDown),
+            (report, ctrl('u'), HalfPageUp),
+            (report, vec![Token::Key(Key::plain('g')); 2], Top),
+            (report, one('G'), Bottom),
+            (report, one(':'), CommandLine),
+            (report, one('?'), Help),
+            (report, one('q'), Close),
+            (report, code(Esc), Close),
+            (plan, one('j'), Down),
+            (plan, code(DownKey), Down),
+            (plan, one('k'), Up),
+            (plan, code(KeyCode::Up), Up),
+            (plan, code(Enter), StartBlock),
+            (plan, one(':'), CommandLine),
+            (plan, one('?'), Help),
+            (plan, one('q'), Close),
+            (plan, code(Esc), Close),
             (word, code(Esc), Close),
             (writing_typing, code(Esc), Normal),
             (
@@ -571,7 +623,7 @@ impl Keymap {
         let action = Action::from_name(rhs)
             .ok_or_else(|| format!("unknown action: {rhs} (see :help keys)"))?;
         let candidates: &[Context] = match mode {
-            "i" => &[Context::Typing, Context::WritingTyping],
+            "i" => &[Context::Typing, Context::WritingTyping, Context::TestTyping],
             "n" => &[
                 Context::Answer,
                 Context::Writing,
@@ -580,6 +632,9 @@ impl Keymap {
                 Context::List,
                 Context::Word,
                 Context::Progress,
+                Context::Test,
+                Context::Report,
+                Context::Plan,
                 Context::Help,
             ],
             other => return Err(format!("mode must be \"n\" or \"i\", not {other:?}")),

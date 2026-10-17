@@ -74,12 +74,7 @@ impl App {
 
     pub(super) fn show_progress(&mut self, mut view: ProgressView) {
         let today = self.calendar().day_of(Timestamp::now());
-        match progress::progress(
-            self.ledger.conn(),
-            today,
-            view.span,
-            self.options.new_per_day,
-        ) {
+        match progress::progress(self.ledger.conn(), today, view.span, self.new_per_day()) {
             Ok(p) => {
                 view.keep_inside(&p);
                 self.progress = Some((view, p));

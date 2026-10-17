@@ -91,6 +91,7 @@ fn simulate(pattern: Pattern) -> Run {
     let limits = queue::Limits {
         session_size: SESSION_SIZE,
         new_per_day: NEW_PER_DAY,
+        plan_pack: None,
     };
     let mut days = Vec::new();
     for n in 0..DAYS {

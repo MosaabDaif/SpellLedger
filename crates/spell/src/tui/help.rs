@@ -112,6 +112,8 @@ impl HelpDoc {
                 Context::WritingTyping => &[INSERT_KEYS, WRITING_INSERT_KEYS],
                 Context::Writing => &[NORMAL_KEYS, WRITING_KEYS],
                 Context::Learning => &[NORMAL_KEYS, WRITING_KEYS],
+                Context::TestTyping => &[INSERT_KEYS],
+                Context::Test => &[NORMAL_KEYS],
                 _ => &[],
             };
             for (keys, desc) in editing.iter().copied().flatten() {

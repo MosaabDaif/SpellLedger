@@ -35,10 +35,12 @@ use super::help::{HelpDoc, HelpView, SearchResult};
 use super::keys::{self, Action, Context, Key, Keymap, Lookup};
 use super::learning::Learning;
 use super::mode::{CursorShape, Mode};
+use super::plan::PlanView;
 use super::practice::{Practice, Screen};
 use super::progress::ProgressView;
 use super::prompt::{History, Prompt, PromptKind};
 use super::statusline::{self, Status};
+use super::test::{ReportView, TestView};
 use super::theme::Theme;
 use super::words::WordsList;
 use super::writing::Writing;
@@ -112,6 +114,19 @@ pub struct App {
     word: Option<Details>,
     /// `:today`: the progress view and what it shows (over everything but help).
     progress: Option<(ProgressView, Progress)>,
+    /// A `:test` card on screen (over practice).
+    test: Option<TestView>,
+    /// The test report (over everything but help and a word).
+    report: Option<ReportView>,
+    /// `:plan`: today's blocks (over practice).
+    plan_view: Option<PlanView>,
+    /// The plan running, if one is, and today's day of it.
+    plan: Option<(spell_core::plan::Plan, u32)>,
+    /// For the plan's minutes: the last key, the block on screen then, and the
+    /// seconds not yet written (see `app/plan_view.rs`).
+    last_key: Option<Instant>,
+    time_block: Option<spell_core::plan::Block>,
+    time_secs: f64,
     /// `:add color`: waiting for y or n to save the British spelling instead.
     confirm: Option<PendingAdd>,
     /// `K`'s entry, drawn over the card. Any key closes it.
@@ -140,7 +155,7 @@ pub struct App {
 pub struct Setup {
     pub ledger: Ledger,
     pub lexicon: Option<Lexicon>,
-    /// What's wrong with the dictionary data, if something is: shown at start.
+    /// What went wrong at start (the dictionary data, today's backup): shown at once.
     pub lex_problem: Option<String>,
     pub paths: Paths,
     pub config: Config,
@@ -222,6 +237,13 @@ impl App {
             words: None,
             word: None,
             progress: None,
+            test: None,
+            report: None,
+            plan_view: None,
+            plan: None,
+            last_key: None,
+            time_block: None,
+            time_secs: 0.0,
             confirm: None,
             popup: None,
             choice: None,
@@ -236,6 +258,7 @@ impl App {
             quit: false,
         };
         app.load_mappings();
+        app.refresh_plan();
         // `spell` opens straight into practice: where I left off, or on the first card.
         let mut resumed = resume::Resumed::default();
         let (practice, views) = match app.saved_place(&mut resumed) {
@@ -423,6 +446,7 @@ impl App {
     }
 
     pub fn handle_key_at(&mut self, event: KeyEvent, now: Instant) {
+        self.track_time(now);
         self.dispatch_key(event, now);
         self.note_change(now);
     }
@@ -506,6 +530,10 @@ impl App {
             Some(Context::Help)
         } else if self.word.is_some() {
             Some(Context::Word)
+        } else if self.report.is_some() {
+            Some(Context::Report)
+        } else if self.plan_view.is_some() {
+            Some(Context::Plan)
         } else if self.progress.is_some() {
             Some(Context::Progress)
         } else if self.words.is_some() {
@@ -529,7 +557,7 @@ impl App {
     fn normal_key(&mut self, key: Key, context: Context, now: Instant) {
         // Halfway through an editor command (`d`, `f`, `r`), every key is the
         // editor's: `f<Space>` finds a space, it doesn't start a <leader> mapping.
-        if matches!(context, Context::Answer | Context::Writing)
+        if matches!(context, Context::Answer | Context::Writing | Context::Test)
             && self.pending.is_empty()
             && !self.ed().pending_keys().is_empty()
         {
@@ -570,7 +598,7 @@ impl App {
     fn flush_to_editor(&mut self, context: Context) {
         self.pending_since = None;
         let keys = std::mem::take(&mut self.pending);
-        if matches!(context, Context::Answer | Context::Writing) {
+        if matches!(context, Context::Answer | Context::Writing | Context::Test) {
             for key in keys {
                 self.ed_mut().handle(key);
             }
@@ -634,6 +662,7 @@ impl App {
     /// Does what a key is bound to.
     fn run(&mut self, action: Action) {
         match action {
+            Action::Submit if self.test.is_some() && self.writing.is_none() => self.submit_test(),
             Action::Submit => self.go_on(),
             // `n` never covers a Study word: letters typed at it would land in the box.
             Action::Next if matches!(self.practice.screen, Screen::Look(_)) => {}
@@ -699,6 +728,22 @@ impl App {
                     prompt.history(&self.history, action == Action::HistoryBack);
                 }
             }
+            Action::Down if self.overlay() == Some(Context::Plan) => self.move_in_plan(1),
+            Action::Up if self.overlay() == Some(Context::Plan) => self.move_in_plan(-1),
+            Action::Down if self.overlay() == Some(Context::Report) => self.scroll_report(|_| 1),
+            Action::Up if self.overlay() == Some(Context::Report) => self.scroll_report(|_| -1),
+            Action::HalfPageDown if self.overlay() == Some(Context::Report) => {
+                self.scroll_report(|r| (r.height / 2).max(1) as isize)
+            }
+            Action::HalfPageUp if self.overlay() == Some(Context::Report) => {
+                self.scroll_report(|r| -((r.height / 2).max(1) as isize))
+            }
+            Action::Top if self.overlay() == Some(Context::Report) => {
+                self.scroll_report(|r| -(r.scroll as isize))
+            }
+            Action::Bottom if self.overlay() == Some(Context::Report) => {
+                self.scroll_report(|_| isize::MAX / 2)
+            }
             Action::Down if self.overlay() == Some(Context::Progress) => self.scroll_progress(1),
             Action::Up if self.overlay() == Some(Context::Progress) => self.scroll_progress(-1),
             Action::Down => self.navigate(|h| h.scroll_by(1), |l| l.move_by(1)),
@@ -738,6 +783,7 @@ impl App {
             Action::NextPanel => self.move_panel(true),
             Action::PrevPanel => self.move_panel(false),
             Action::Drill => self.drill_here(),
+            Action::StartBlock => self.start_block(),
             Action::Suspend if self.overlay().is_some() => self.suspend_listed(None),
             Action::Undo if self.overlay().is_some() => self.suspend_listed(Some(false)),
             Action::Suspend => self.suspend(None),
@@ -776,7 +822,13 @@ impl App {
     fn quit_app(&mut self) {
         // Everything open now comes back next time, so it's saved before closing.
         self.save_place();
-        if self.writing.is_some() && !self.close_writing(false) {
+        self.flush_time();
+        // The test's writing task stays open for next time, its text saved.
+        if self.test_writing().is_some() {
+            if self.writing.as_ref().is_some_and(|w| w.dirty()) && !self.save_writing("", false) {
+                return;
+            }
+        } else if self.writing.is_some() && !self.close_writing(false) {
             return;
         }
         self.close_learning(false);
@@ -805,7 +857,10 @@ impl App {
     /// An editor is on screen: the learning list, the writing editor, or practice's
     /// answer box.
     fn has_editor(&self) -> bool {
-        self.learning.is_some() || self.writing.is_some() || self.practice.has_box()
+        self.learning.is_some()
+            || self.writing.is_some()
+            || self.test.is_some()
+            || self.practice.has_box()
     }
 
     /// The active editor's contexts: (NORMAL, typing).
@@ -814,9 +869,22 @@ impl App {
             (Context::Learning, Context::WritingTyping)
         } else if self.writing.is_some() {
             (Context::Writing, Context::WritingTyping)
+        } else if self.test.is_some() {
+            (Context::Test, Context::TestTyping)
         } else {
             (Context::Answer, Context::Typing)
         }
+    }
+
+    /// Closes every view over practice and the editors: help, a word, the report, the
+    /// plan, the progress view and the list.
+    fn close_overlays(&mut self) {
+        self.help = None;
+        self.word = None;
+        self.report = None;
+        self.plan_view = None;
+        self.progress = None;
+        self.words = None;
     }
 
     fn calendar(&self) -> Calendar {
@@ -844,9 +912,14 @@ impl App {
             Command::Quit | Command::WriteQuit | Command::Exit => {
                 if self.help.take().is_some()
                     || self.word.take().is_some()
-                    || self.progress.take().is_some()
-                    || self.words.take().is_some()
+                    || self.report.take().is_some()
                 {
+                    return;
+                }
+                if self.plan_view.is_some() {
+                    return self.close_plan();
+                }
+                if self.progress.take().is_some() || self.words.take().is_some() {
                     return;
                 }
                 if self.learning.is_some() {
@@ -854,6 +927,10 @@ impl App {
                 }
                 if self.writing.is_some() {
                     return self.quit_writing(info.command, parsed.bang);
+                }
+                // The run stays unfinished: `:test` carries on from this word.
+                if self.test.take().is_some() {
+                    return self.info("test paused: :test carries on where you stopped");
                 }
                 self.quit_app();
             }
@@ -886,7 +963,11 @@ impl App {
             Command::Words => self.open_words(),
             Command::Today => self.open_progress(),
             Command::Slips => self.open_slips(),
-            Command::Test | Command::Plan | Command::Listen | Command::Export | Command::Import => {
+            Command::Test => self.test_command(parsed.args),
+            Command::Plan => self.plan_command(parsed.args),
+            Command::Export => self.export_command(parsed.args),
+            Command::Import => self.import_command(parsed.args),
+            Command::Listen => {
                 let milestone = info.arrives.unwrap_or("a later milestone");
                 self.error(format!(":{} arrives in {milestone}", info.name));
             }
@@ -1010,11 +1091,12 @@ impl App {
     }
 
     fn refresh_counts(&mut self) {
+        self.refresh_plan();
         match status_counts(
             self.ledger.conn(),
             Timestamp::now(),
             &self.calendar(),
-            self.options.new_per_day,
+            self.new_per_day(),
         ) {
             Ok(counts) => self.counts = counts,
             Err(e) => self.error(format!("could not read the ledger: {e}")),
@@ -1046,6 +1128,20 @@ impl App {
 
         let column = column(main);
         let today = self.calendar().day_of(Timestamp::now());
+        // The report and the plan take the whole pane, like the progress view.
+        if self.help.is_none()
+            && self.word.is_none()
+            && (self.report.is_some() || self.plan_view.is_some())
+        {
+            let area = main.inner(ratatui::layout::Margin::new(3, 1));
+            if let Some(report) = &mut self.report {
+                report.render(area, frame.buffer_mut(), &self.theme);
+            } else if let Some(view) = &self.plan_view {
+                view.render(area, frame.buffer_mut(), &self.theme);
+            }
+            statusline::render(&self.status(), &self.theme, status_row, frame.buffer_mut());
+            return self.draw_command_line(frame, command_row);
+        }
         if self.help.is_none()
             && self.word.is_none()
             && let Some((view, progress)) = &self.progress
@@ -1072,7 +1168,17 @@ impl App {
             (None, None, Some(list)) => list.render(column, frame.buffer_mut(), &self.theme, today),
             (None, None, None) if self.learning.is_some() => self.draw_learning(frame, main),
             (None, None, None) if self.writing.is_some() => self.draw_writing(frame, column),
-            (None, None, None) => self.draw_practice(frame, column),
+            (None, None, None) => {
+                let view = match &self.test {
+                    Some(test) => test.view(&self.theme, column.width as usize),
+                    None => self.practice.screen.view(
+                        &self.theme,
+                        column.width as usize,
+                        column.height as usize,
+                    ),
+                };
+                self.draw_practice(frame, column, view)
+            }
         }
         if let Some(popup) = &self.popup {
             self.draw_popup(frame, column, popup, " K · any key closes ");
@@ -1097,11 +1203,8 @@ impl App {
         );
     }
 
-    fn draw_practice(&self, frame: &mut Frame, column: Rect) {
-        let view =
-            self.practice
-                .screen
-                .view(&self.theme, column.width as usize, column.height as usize);
+    /// A practice or test screen, with the answer box where it goes.
+    fn draw_practice(&self, frame: &mut Frame, column: Rect, view: super::practice::View) {
         let mut lines = view.lines;
         let text = self.editor.text();
         if let Some(row) = view.box_row {
@@ -1196,6 +1299,8 @@ impl App {
         let (view, position) = match (&self.help, &self.word, &self.words) {
             (Some(help), _, _) => ("help".into(), Some(help.position())),
             (None, Some(_), _) => ("word".into(), None),
+            (None, None, _) if self.report.is_some() => ("test report".into(), None),
+            (None, None, _) if self.plan_view.is_some() => ("plan".into(), None),
             // The progress view shows its span: today, this week, 30 days, all time.
             (None, None, _) if self.progress.is_some() => {
                 let span = self.progress.as_ref().map(|(view, _)| view.span.name());
@@ -1205,6 +1310,10 @@ impl App {
             (None, None, None) => match (&self.learning, &self.writing) {
                 (Some(list), _) => (list.status(), None),
                 (None, Some(writing)) => (self.writing_status(writing), Some(writing.position())),
+                (None, None) if self.test.is_some() => {
+                    let answered = self.test.as_ref().map_or(0, |t| t.answered);
+                    ("test".into(), Some((answered + 1, spell_core::test::SIZE)))
+                }
                 (None, None) => ("practice".into(), Some(self.practice.session.position())),
             },
         };
@@ -1217,6 +1326,7 @@ impl App {
             position,
             counts: self.counts,
             pending,
+            plan_day: self.plan.map(|(_, n)| n),
         }
     }
 }
@@ -1269,10 +1379,13 @@ fn config_message(config: &Config) -> Option<Message> {
     None
 }
 
+mod csv_view;
 mod flow;
 mod learning_view;
+mod plan_view;
 mod progress_view;
 mod resume;
+mod test_view;
 mod try_view;
 mod word_views;
 mod writing_view;

@@ -419,6 +419,73 @@ pub fn log_slip(conn: &mut Connection, slip: Slip, judge: Judge) -> rusqlite::Re
     })
 }
 
+/// What a `:test` answer was: right or wrong, and the alignment for the misses shown
+/// at the end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measured {
+    pub attempt_id: i64,
+    pub correct: bool,
+}
+
+/// A `:test` answer: measured, never taught. It's a graded attempt (so a miss joins my
+/// error log, and a word's fixed state follows it), but it changes nothing in the
+/// schedule: no review, no due day, and a new word stays new.
+pub fn measure(
+    conn: &mut Connection,
+    run_id: i64,
+    word_id: i64,
+    typed: &str,
+    judge: Judge,
+) -> rusqlite::Result<Measured> {
+    let tx = conn.transaction()?;
+    let card = card::load(&tx, word_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    let today = judge.today();
+    let oxford_forms = match (judge.spelling, judge.lexicon) {
+        (Spelling::Oxford, Some(lex)) => lex.oxford_forms(&card.headword),
+        _ => Vec::new(),
+    };
+    let rules = Rules {
+        spelling: judge.spelling,
+        us_form: card.us_form.as_deref(),
+        oxford_forms: &oxford_forms,
+    };
+    let correct = grade::grade(typed, &card.headword, rules).is_correct();
+    let typed = grade::normalise(typed);
+    let ops = align(&typed, &card.headword);
+    let labels = if correct {
+        Vec::new()
+    } else {
+        let facts = WordFacts {
+            tags: &card.tags,
+            us_form: card.us_form.as_deref(),
+        };
+        classify(&typed, &card.headword, &ops, facts)
+    };
+    tx.execute(
+        "INSERT INTO attempts (word_id, target, typed, correct, graded, context, ops, labels,
+                               hints, session_id, at, day)
+         VALUES (?1, ?2, ?3, ?4, 1, 'test', ?5, ?6, 0, ?7, ?8, ?9)",
+        params![
+            word_id,
+            card.headword,
+            typed,
+            correct,
+            serde_json::to_string(&ops).expect("ops serialise"),
+            serde_json::to_string(&labels).expect("labels serialise"),
+            run_id,
+            judge.now.as_second(),
+            day::key(today),
+        ],
+    )?;
+    let attempt_id = tx.last_insert_rowid();
+    refresh_fixed(&tx, word_id, today)?;
+    tx.commit()?;
+    Ok(Measured {
+        attempt_id,
+        correct,
+    })
+}
+
 /// A right `:try`: recorded, graded (it counts towards the word being fixed), but the
 /// schedule is left alone. A word not in the ledger stays out of it.
 pub fn log_correct_try(conn: &Connection, word: &str, judge: Judge) -> rusqlite::Result<()> {

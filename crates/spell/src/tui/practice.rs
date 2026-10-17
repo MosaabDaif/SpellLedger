@@ -239,7 +239,7 @@ fn retype(v: &mut Lines, card: &Card, outcome: &Outcome, covered: bool, looking:
     v.mark("✗", "not quite", v.theme.error);
     v.blank();
     if !covered || looking {
-        proof_marks(v, outcome);
+        proof_marks(v, &outcome.ops);
         // Missed again: my mnemonic, while the word is in view (a split such as
         // Wed-nes-day would spell a covered word out).
         if let Some(mnemonic) = &card.mnemonic {
@@ -379,8 +379,8 @@ fn tip_and_mnemonic(v: &mut Lines, card: &Card) {
 
 /// My attempt above the right spelling, with the marks between. Wrong and extra
 /// letters are struck through; the mark row says the same thing without styling.
-fn proof_marks(v: &mut Lines, outcome: &Outcome) {
-    let columns = proof::columns(&outcome.ops);
+pub(super) fn proof_marks(v: &mut Lines, ops: &[spell_core::align::Op]) {
+    let columns = proof::columns(ops);
     let [typed, marks, target] = proof::rows(&columns);
     let typed_spans: Vec<Span<'static>> = columns
         .iter()
@@ -420,15 +420,15 @@ fn labels(v: &mut Lines, labels: &[Label], typed: &str, word: &str) {
 }
 
 /// Builds a screen's lines, wrapping text to the column width.
-struct Lines<'t> {
-    theme: &'t Theme,
-    width: usize,
-    lines: Vec<Line<'static>>,
-    box_row: Option<usize>,
+pub(super) struct Lines<'t> {
+    pub theme: &'t Theme,
+    pub width: usize,
+    pub lines: Vec<Line<'static>>,
+    pub box_row: Option<usize>,
 }
 
 impl<'t> Lines<'t> {
-    fn new(theme: &'t Theme, width: usize) -> Lines<'t> {
+    pub fn new(theme: &'t Theme, width: usize) -> Lines<'t> {
         Lines {
             theme,
             width: width.max(1),
@@ -437,18 +437,18 @@ impl<'t> Lines<'t> {
         }
     }
 
-    fn blank(&mut self) {
+    pub fn blank(&mut self) {
         self.lines.push(Line::default());
     }
 
-    fn text(&mut self, text: &str, style: Style) {
+    pub fn text(&mut self, text: &str, style: Style) {
         for line in wrap(text, self.width) {
             self.lines.push(Line::from(Span::styled(line, style)));
         }
     }
 
     /// `✓ outline`: the sign in its colour, the rest plain.
-    fn mark(&mut self, sign: &str, text: &str, style: Style) {
+    pub fn mark(&mut self, sign: &str, text: &str, style: Style) {
         self.lines.push(Line::from(vec![
             Span::styled(sign.to_string(), style),
             Span::raw(" "),
@@ -456,7 +456,7 @@ impl<'t> Lines<'t> {
         ]));
     }
 
-    fn answer_box(&mut self) {
+    pub fn answer_box(&mut self) {
         self.box_row = Some(self.lines.len());
         self.blank();
     }

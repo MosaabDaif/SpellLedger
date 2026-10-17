@@ -13,7 +13,8 @@
 //! - a file (`:e`, `spell check <file>`): only its path, cursor and a hash of its text.
 //!   Checked text is never stored; a file that changed since is opened fresh. Text from
 //!   stdin isn't kept, so it can't come back.
-//! - the learning list (its text, cursor and mode) and the progress view.
+//! - the learning list (its text, cursor and mode), the progress view, a `:test` card
+//!   (its run is in the ledger; the box's text comes from here) and `:plan`.
 //!
 //! A part that can't be used (a word deleted, a file gone, an older format) is dropped,
 //! said in one line, and the app starts as usual.
@@ -49,6 +50,18 @@ struct Place {
     writing: Option<WritingPlace>,
     learning: Option<ListPlace>,
     progress: Option<ProgressView>,
+    /// A `:test` card: its run, and what I'd typed (the word is the run's next).
+    #[serde(default)]
+    test: Option<TestPlace>,
+    /// `:plan`, with the block under the cursor.
+    #[serde(default)]
+    plan: Option<usize>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct TestPlace {
+    run: i64,
+    answer: BoxPlace,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -165,6 +178,8 @@ impl App {
                     writing: place.writing,
                     learning: place.learning,
                     progress: place.progress,
+                    test: place.test,
+                    plan: place.plan,
                 },
             }),
             Err(_) => {
@@ -299,6 +314,33 @@ impl App {
         if let Some(view) = views.progress {
             self.show_progress(view);
             resumed.parts.push(view.span.name().into());
+        }
+        if let Some(saved) = views.test
+            && self.writing.is_none()
+        {
+            match spell_core::test::unfinished(self.ledger.conn()) {
+                Ok(Some(run)) if run == saved.run => {
+                    self.next_test_word(run, None);
+                    if let Some(test) = &self.test {
+                        resumed.parts.push(format!(
+                            "test {}/{}",
+                            test.answered + 1,
+                            spell_core::test::SIZE
+                        ));
+                        self.box_back(&saved.answer);
+                    }
+                }
+                _ => resumed.notes.push("that test is over: not resumed".into()),
+            }
+        }
+        if let Some(cursor) = views.plan
+            && self.plan.is_some()
+        {
+            self.open_plan();
+            if let Some(view) = &mut self.plan_view {
+                view.cursor = cursor.min(4);
+            }
+            resumed.parts.push("plan".into());
         }
     }
 
@@ -465,12 +507,18 @@ impl App {
             .progress
             .as_ref()
             .map(|(v, _)| (v.span, v.panel, v.slip, v.offender, v.scroll));
+        let test = self.test.as_ref().map(|t| (t.run, t.answered));
+        let plan = self
+            .plan_view
+            .as_ref()
+            .map(|v| (v.cursor, v.rule.is_some()));
         format!(
-            "{:?} {shown:?} {:?} {} {} {progress:?} {:?}",
+            "{:?} {shown:?} {:?} {} {} {progress:?} {test:?} {plan:?} {} {:?}",
             std::mem::discriminant(&self.practice.screen),
             self.practice.session.position(),
             self.writing.is_some(),
             self.learning.is_some(),
+            self.report.is_some(),
             self.ed().mode(),
         )
     }
@@ -541,6 +589,11 @@ impl App {
                 spot: list.editor.spot(),
             }),
             progress: self.progress.as_ref().map(|(view, _)| *view),
+            test: self.test.as_ref().map(|test| TestPlace {
+                run: test.run,
+                answer: answer(),
+            }),
+            plan: self.plan_view.as_ref().map(|view| view.cursor),
         }
     }
 }
@@ -555,4 +608,6 @@ pub(super) struct Views {
     writing: Option<WritingPlace>,
     learning: Option<ListPlace>,
     progress: Option<ProgressView>,
+    test: Option<TestPlace>,
+    plan: Option<usize>,
 }

@@ -36,10 +36,8 @@ impl App {
         }
         self.close_learning(false);
         // Practice comes to the front: a list or word left open would hide it.
-        self.words = None;
-        self.word = None;
-        self.progress = None;
-        self.help = None;
+        self.close_overlays();
+        self.test = None;
         self.begin_session(selection);
         self.next_batch();
     }
@@ -57,7 +55,12 @@ impl App {
         };
         self.practice = Practice::new(selection);
         match record::start_session(self.ledger.conn(), Timestamp::now(), pack.as_deref()) {
-            Ok(id) => self.practice.session_id = Some(id),
+            Ok(id) => {
+                self.practice.session_id = Some(id);
+                if let Some((_, n)) = self.plan {
+                    let _ = spell_core::plan::tag_session(self.ledger.conn(), id, n);
+                }
+            }
             Err(e) => self.error(format!("could not write the ledger: {e}")),
         }
     }
@@ -72,9 +75,11 @@ impl App {
     }
 
     pub(super) fn next_batch(&mut self) {
+        let plan_pack = self.plan.and_then(|(_, n)| spell_core::plan::pack_of(n));
         let limits = queue::Limits {
             session_size: self.options.session_size,
-            new_per_day: self.options.new_per_day,
+            new_per_day: self.new_per_day(),
+            plan_pack: plan_pack.as_deref(),
         };
         let today = self.calendar().day_of(Timestamp::now());
         let batch = queue::build(
@@ -98,7 +103,7 @@ impl App {
                     Fill::MoreNew => self.info(&format!(
                         "Nothing due · {} more new words, beyond today's {}",
                         batch.words.len(),
-                        self.options.new_per_day
+                        self.new_per_day()
                     )),
                     Fill::Weakest if !batch.words.is_empty() => {
                         self.info("Nothing due · practising your weakest words")
@@ -244,6 +249,7 @@ impl App {
         if outcome.unrated.is_none() && !outcome.correct {
             self.nudge_mnemonic(shown.card.word_id, &shown.card.headword);
         }
+        self.plan_practised();
         self.refresh_counts();
         self.practice.screen = if outcome.verdict.is_correct() {
             Screen::Result {

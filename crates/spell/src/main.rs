@@ -13,6 +13,7 @@ use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use spell_core::backup;
 use spell_core::day::Calendar;
 use spell_core::db::Ledger;
 use spell_core::lex::{LexError, Lexicon};
@@ -89,6 +90,12 @@ enum Command {
         /// Start on this week.
         #[arg(long)]
         week: bool,
+    },
+    /// Copy the ledger to <path> (VACUUM INTO: a consistent copy, even while spell runs).
+    /// Restore by copying it back over ledger.db. The app also keeps a copy a day.
+    Backup {
+        /// Where to write the copy (it mustn't exist yet).
+        path: PathBuf,
     },
     /// The dictionary data (lex.db): where it is, and building it.
     Data {
@@ -206,6 +213,13 @@ fn main() -> anyhow::Result<()> {
             let config = config::load(&paths.config_file);
             tui::today::run(&paths.db_file, &config, week, tui::no_color_from_env())
         }
+        Some(Command::Backup { path }) => {
+            let config = config::load(&paths.config_file);
+            let ledger = open_ledger(&paths, &config)?;
+            backup::copy_to(ledger.conn(), &path)?;
+            println!("backed up the ledger to {}", path.display());
+            Ok(())
+        }
         Some(Command::Data { command: None }) => cli::data_status(&paths),
         Some(Command::Data {
             command: Some(DataCommand::Build { dir, out }),
@@ -245,6 +259,17 @@ fn open_lexicon(paths: &Paths) -> (Option<Lexicon>, Option<String>) {
     }
 }
 
+/// The first time the app opens each day, a copy of the ledger in `backups/` beside it
+/// (the last 7 are kept). What went wrong, if anything, for the command line.
+fn daily_backup(paths: &Paths, config: &config::Config, ledger: &Ledger) -> Option<String> {
+    let dir = paths.db_file.parent()?.join("backups");
+    let today =
+        Calendar::new(TimeZone::system(), config.options.day_starts).day_of(Timestamp::now());
+    backup::daily(ledger.conn(), &dir, today)
+        .err()
+        .map(|e| format!("today's backup failed: {e}"))
+}
+
 /// The TUI.
 fn practise(paths: Paths, start: Start) -> anyhow::Result<()> {
     if !std::io::stdout().is_terminal() {
@@ -253,10 +278,11 @@ fn practise(paths: Paths, start: Start) -> anyhow::Result<()> {
     let config = config::load(&paths.config_file);
     let ledger = open_ledger(&paths, &config)?;
     let (lexicon, lex_problem) = open_lexicon(&paths);
+    let backup_problem = daily_backup(&paths, &config, &ledger);
     let mut app = tui::App::new(tui::Setup {
         ledger,
         lexicon,
-        lex_problem,
+        lex_problem: lex_problem.or(backup_problem),
         paths,
         config,
         tz: TimeZone::system(),

@@ -113,12 +113,9 @@ impl App {
         self.run_pass();
     }
 
-    fn show_writing(&mut self, writing: Writing) {
+    pub(super) fn show_writing(&mut self, writing: Writing) {
         // The editor comes to the front.
-        self.help = None;
-        self.progress = None;
-        self.word = None;
-        self.words = None;
+        self.close_overlays();
         // The learning list closes, kept for next time.
         self.close_learning(false);
         self.writing = Some(writing);
@@ -179,7 +176,7 @@ impl App {
     /// Saves the writing editor's text: a draft in the ledger, a file back to its file
     /// (or to `path`, which mustn't be another file that exists, unless `force`: `:w!`).
     /// Returns whether it saved.
-    fn save_writing(&mut self, path: &str, force: bool) -> bool {
+    pub(super) fn save_writing(&mut self, path: &str, force: bool) -> bool {
         let Some(writing) = &mut self.writing else {
             return false;
         };
@@ -251,6 +248,16 @@ impl App {
         let Some(writing) = &self.writing else {
             return;
         };
+        // The test's writing task: `:q` (any of them) ends it and the test, its text
+        // kept as a draft's is.
+        if let Some(run) = writing.test_run {
+            if writing.dirty() && !self.save_writing("", false) {
+                return;
+            }
+            self.measure_writing();
+            self.writing = None;
+            return self.end_test(run);
+        }
         let saved = match command {
             Command::WriteQuit => self.save_writing("", false),
             Command::Exit => !writing.dirty() || self.save_writing("", false),
@@ -261,6 +268,7 @@ impl App {
         }
         let quits = self.writing.as_ref().is_some_and(|w| w.close_quits);
         if self.close_writing(bang) && quits {
+            self.flush_time();
             // Closed with :q, so it doesn't come back; what's under it does.
             self.save_place();
             self.end_session();
@@ -275,6 +283,10 @@ impl App {
         let Some(writing) = &self.writing else {
             return true;
         };
+        if writing.test_run.is_some() {
+            self.error("the test's writing task is open: :q ends it, and the test".into());
+            return false;
+        }
         if writing.dirty() && !force {
             if !writing.is_draft() {
                 self.error("E37: No write since last change (add ! to override)".into());
@@ -290,7 +302,7 @@ impl App {
     }
 
     /// Writes the session's words and errors into its `writings` row.
-    fn measure_writing(&mut self) {
+    pub(super) fn measure_writing(&mut self) {
         // A draft (or a text that came empty) is measured as it ends: one more pass.
         if self.writing.as_ref().is_some_and(|w| w.measure_at_end) && self.lexicon.is_some() {
             let message = self.message.take();
@@ -685,7 +697,7 @@ fn same_case(like: &str, word: &str) -> String {
 }
 
 /// `~/notes.txt` → the home directory's `notes.txt`.
-fn expand_home(path: &str) -> PathBuf {
+pub(super) fn expand_home(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => PathBuf::from(path),

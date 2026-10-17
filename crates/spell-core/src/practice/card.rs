@@ -138,10 +138,11 @@ pub fn missed_twice(conn: &Connection, word_id: i64) -> rusqlite::Result<bool> {
     Ok(last_two_graded(conn, word_id)? == [false, false])
 }
 
-/// Whether the word's last two graded attempts were right, newest first.
+/// Whether the word's last two graded attempts were right, newest first. `:test` answers
+/// don't count: they measure, so a test never changes how a card is shown.
 fn last_two_graded(conn: &Connection, word_id: i64) -> rusqlite::Result<Vec<bool>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT correct FROM attempts WHERE word_id = ?1 AND graded = 1
+        "SELECT correct FROM attempts WHERE word_id = ?1 AND graded = 1 AND context <> 'test'
          ORDER BY at DESC, id DESC LIMIT 2",
     )?;
     stmt.query_map([word_id], |r| r.get(0))?.collect()
