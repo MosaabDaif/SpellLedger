@@ -143,7 +143,7 @@ impl Screen {
                 outcome,
                 covered,
                 looking,
-            } => retype(&mut v, &shown.card.headword, outcome, *covered, *looking),
+            } => retype(&mut v, &shown.card, outcome, *covered, *looking),
             Screen::Result {
                 shown,
                 outcome,
@@ -234,11 +234,17 @@ fn answer(v: &mut Lines, shown: &Shown) {
     v.answer_box();
 }
 
-fn retype(v: &mut Lines, word: &str, outcome: &Outcome, covered: bool, looking: bool) {
+fn retype(v: &mut Lines, card: &Card, outcome: &Outcome, covered: bool, looking: bool) {
+    let word = card.headword.as_str();
     v.mark("✗", "not quite", v.theme.error);
     v.blank();
     if !covered || looking {
         proof_marks(v, outcome);
+        // Missed again: my mnemonic, while the word is in view (a split such as
+        // Wed-nes-day would spell a covered word out).
+        if let Some(mnemonic) = &card.mnemonic {
+            v.text(&format!("mnemonic: {mnemonic}"), v.theme.text);
+        }
         v.blank();
     }
     labels(v, &outcome.labels, &outcome.typed, word);

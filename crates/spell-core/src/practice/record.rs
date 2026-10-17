@@ -183,6 +183,7 @@ pub fn answer(conn: &mut Connection, answer: Answer, judge: Judge) -> rusqlite::
         }
         None
     };
+    refresh_fixed(&tx, card.word_id, today)?;
     tx.commit()?;
     Ok(Outcome {
         attempt_id,
@@ -308,6 +309,7 @@ pub fn override_rating(
             is_lapse(before, rating) - is_lapse(before, old),
         ],
     )?;
+    refresh_fixed(&tx, word_id, today)?;
     tx.commit()?;
     Ok(Review {
         id: review_id,
@@ -404,6 +406,7 @@ pub fn log_slip(conn: &mut Connection, slip: Slip, judge: Judge) -> rusqlite::Re
         "UPDATE cards SET due_day = ?2 WHERE word_id = ?1 AND (due_day IS NULL OR due_day > ?2)",
         params![word_id, day::key(today)],
     )?;
+    refresh_fixed(&tx, word_id, today)?;
     tx.commit()?;
     Ok(Logged {
         word_id,
@@ -437,6 +440,28 @@ pub fn log_correct_try(conn: &Connection, word: &str, judge: Judge) -> rusqlite:
             judge.now.as_second(),
             day::key(judge.today()),
         ],
+    )?;
+    if let Some(id) = word_id {
+        refresh_fixed(conn, id, judge.today())?;
+    }
+    Ok(())
+}
+
+/// Keeps `cards.fixed_day` true to the fixed rule: a word is fixed once its last 3
+/// graded attempts were right and its stability is at least 30 days. The day it became
+/// fixed is kept while the rule holds; a graded miss clears it. Called by everything
+/// that saves a graded attempt or changes a card's stability.
+pub fn refresh_fixed(conn: &Connection, word_id: i64, today: Date) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE cards SET fixed_day = CASE
+            WHEN (SELECT count(*) FROM (SELECT correct FROM attempts
+                                         WHERE word_id = ?1 AND graded = 1
+                                         ORDER BY at DESC, id DESC LIMIT 3)
+                  WHERE correct = 1) = 3
+             AND COALESCE(stability, 0) >= 30
+            THEN COALESCE(fixed_day, ?2) ELSE NULL END
+         WHERE word_id = ?1",
+        params![word_id, day::key(today)],
     )?;
     Ok(())
 }
@@ -892,5 +917,50 @@ mod tests {
             "zebra isn't in the ledger, and isn't added"
         );
         assert_eq!(f.card().due_day, None);
+    }
+    #[test]
+    fn a_word_is_fixed_on_the_day_the_rule_holds_and_unfixed_by_a_miss() {
+        let mut f = Fixture::new();
+        let fixed_day = |f: &Fixture| -> Option<String> {
+            f.ledger
+                .conn()
+                .query_row(
+                    "SELECT fixed_day FROM cards WHERE word_id = ?1",
+                    [f.word],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        f.slip(DAY1, "separate", "seperate");
+        f.ledger
+            .conn()
+            .execute(
+                "UPDATE cards SET stability = 40 WHERE word_id = ?1",
+                [f.word],
+            )
+            .unwrap();
+        let judge_at = |f: &Fixture, at: &str| {
+            let judge = Judge {
+                now: at.parse().unwrap(),
+                calendar: &f.calendar,
+                scheduler: &f.scheduler,
+                spelling: Spelling::Ise,
+                lexicon: None,
+            };
+            log_correct_try(f.ledger.conn(), "separate", judge).unwrap();
+        };
+        judge_at(&f, DAY1_LATER);
+        judge_at(&f, DAY1_LATER);
+        assert_eq!(fixed_day(&f), None, "two right since the miss");
+        judge_at(&f, DAY3);
+        assert_eq!(fixed_day(&f).as_deref(), Some("2026-10-15"));
+        judge_at(&f, DAY3);
+        assert_eq!(
+            fixed_day(&f).as_deref(),
+            Some("2026-10-15"),
+            "the day it became fixed stays"
+        );
+        f.slip(DAY3, "separate", "seprate");
+        assert_eq!(fixed_day(&f), None, "a miss unfixes it");
     }
 }

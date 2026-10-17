@@ -458,12 +458,13 @@ impl App {
 
     /// What's on top of practice, if anything: help over a word over the list.
     fn overlay(&self) -> Option<Context> {
+        // A word opened from the progress view (a repeat offender) sits above it.
         if self.help.is_some() {
             Some(Context::Help)
-        } else if self.progress.is_some() {
-            Some(Context::Progress)
         } else if self.word.is_some() {
             Some(Context::Word)
+        } else if self.progress.is_some() {
+            Some(Context::Progress)
         } else if self.words.is_some() {
             Some(Context::List)
         } else {
@@ -691,6 +692,9 @@ impl App {
             Action::GoodWord => self.good_word(),
             Action::WrongWord => self.wrong_word(),
             Action::SwitchSpan => self.switch_span(),
+            Action::NextPanel => self.move_panel(true),
+            Action::PrevPanel => self.move_panel(false),
+            Action::Drill => self.drill_here(),
             Action::Suspend if self.overlay().is_some() => self.suspend_listed(None),
             Action::Undo if self.overlay().is_some() => self.suspend_listed(Some(false)),
             Action::Suspend => self.suspend(None),
@@ -794,8 +798,8 @@ impl App {
             // the progress view, a word, the list, then the writing editor.
             Command::Quit | Command::WriteQuit | Command::Exit => {
                 if self.help.take().is_some()
-                    || self.progress.take().is_some()
                     || self.word.take().is_some()
+                    || self.progress.take().is_some()
                     || self.words.take().is_some()
                 {
                     return;
@@ -836,12 +840,8 @@ impl App {
             Command::Learning => self.open_learning(""),
             Command::Words => self.open_words(),
             Command::Today => self.open_progress(),
-            Command::Test
-            | Command::Slips
-            | Command::Plan
-            | Command::Listen
-            | Command::Export
-            | Command::Import => {
+            Command::Slips => self.open_slips(),
+            Command::Test | Command::Plan | Command::Listen | Command::Export | Command::Import => {
                 let milestone = info.arrives.unwrap_or("a later milestone");
                 self.error(format!(":{} arrives in {milestone}", info.name));
             }
@@ -1002,13 +1002,14 @@ impl App {
         let column = column(main);
         let today = self.calendar().day_of(Timestamp::now());
         if self.help.is_none()
+            && self.word.is_none()
             && let Some((view, progress)) = &self.progress
         {
             let area = main.inner(ratatui::layout::Margin::new(1, 0));
             super::progress::render(
                 view,
                 progress,
-                "Tab day/week · q close",
+                "Tab span · h l panel · Enter drill · q close",
                 area,
                 frame.buffer_mut(),
                 &self.theme,
@@ -1149,8 +1150,12 @@ impl App {
     fn status(&self) -> Status {
         let (view, position) = match (&self.help, &self.word, &self.words) {
             (Some(help), _, _) => ("help".into(), Some(help.position())),
-            (None, _, _) if self.progress.is_some() => ("today".into(), None),
             (None, Some(_), _) => ("word".into(), None),
+            // The progress view shows its span: today, this week, 30 days, all time.
+            (None, None, _) if self.progress.is_some() => {
+                let span = self.progress.as_ref().map(|(view, _)| view.span.name());
+                (span.unwrap_or("today").into(), None)
+            }
             (None, None, Some(list)) => ("words".into(), Some(list.position())),
             (None, None, None) => match (&self.learning, &self.writing) {
                 (Some(list), _) => (list.status(), None),

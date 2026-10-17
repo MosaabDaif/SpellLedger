@@ -31,11 +31,14 @@ impl App {
 
     /// q and Esc: close what's on top. In the list, Esc first clears a search.
     pub(super) fn close_view(&mut self) {
-        if self.help.take().is_some() || self.progress.take().is_some() {
+        if self.help.take().is_some() {
             return;
         }
         if self.word.take().is_some() {
             return self.reload_words();
+        }
+        if self.progress.take().is_some() {
+            return;
         }
         if let Some(list) = &mut self.words {
             if list.search.take().is_some() {

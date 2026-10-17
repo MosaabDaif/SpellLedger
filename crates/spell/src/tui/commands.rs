@@ -196,7 +196,7 @@ pub const COMMANDS: &[CommandInfo] = &[
         "",
         "what I keep getting wrong, and what I've fixed",
         Command::Slips,
-        Some("M5"),
+        None,
         Complete::Nothing,
     ),
     cmd(

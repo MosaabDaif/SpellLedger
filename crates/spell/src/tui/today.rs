@@ -41,6 +41,8 @@ pub fn run(db_file: &Path, config: &Config, week: bool, no_color: bool) -> anyho
     let calendar = Calendar::new(TimeZone::system(), config.options.day_starts);
     let theme = Theme::new(config.options.theme, no_color);
     let mut view = ProgressView::new(if week { Span::Week } else { Span::Day });
+    // Read-only: drilling a slip is the app's job.
+    view.drills = false;
     let wal = PathBuf::from(format!("{}-wal", db_file.display()));
 
     let (mut term, _guard) = terminal::enter()?;
@@ -64,8 +66,8 @@ pub fn run(db_file: &Path, config: &Config, week: bool, no_color: bool) -> anyho
                 config.options.new_per_day,
             ) {
                 Ok(p) => {
-                    // The list may be shorter now (a new day): stay inside it.
-                    view.scroll = view.scroll.min(p.words.len().saturating_sub(1));
+                    // The lists may be shorter now (a new day): stay inside them.
+                    view.keep_inside(&p);
                     data = Some(p);
                     problem = None;
                     seen = Some(stamp);
@@ -73,7 +75,9 @@ pub fn run(db_file: &Path, config: &Config, week: bool, no_color: bool) -> anyho
                 Err(e) => problem = Some(format!("E: could not read the ledger: {e}")),
             }
         }
-        let keys = problem.as_deref().unwrap_or("Tab day/week · q quit");
+        let keys = problem
+            .as_deref()
+            .unwrap_or("Tab span · h l panel · q quit");
         let Some(p) = data.as_ref() else {
             // Nothing read yet: say why, and wait for q or the next try.
             term.draw(|frame| {
@@ -110,8 +114,10 @@ pub fn run(db_file: &Path, config: &Config, week: bool, no_color: bool) -> anyho
             _ if ctrl_c => return Ok(()),
             KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
             KeyCode::Tab => view.switch(),
-            KeyCode::Char('j') | KeyCode::Down => view.scroll_by(1, p.words.len()),
-            KeyCode::Char('k') | KeyCode::Up => view.scroll_by(-1, p.words.len()),
+            KeyCode::Char('j') | KeyCode::Down => view.move_by(1, p),
+            KeyCode::Char('k') | KeyCode::Up => view.move_by(-1, p),
+            KeyCode::Char('l') | KeyCode::Right => view.next_panel(true),
+            KeyCode::Char('h') | KeyCode::Left => view.next_panel(false),
             _ => {}
         }
     }

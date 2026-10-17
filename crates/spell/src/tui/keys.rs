@@ -105,6 +105,9 @@ pub enum Action {
     GoodWord,
     WrongWord,
     SwitchSpan,
+    NextPanel,
+    PrevPanel,
+    Drill,
     Run,
     Left,
     Right,
@@ -132,7 +135,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, for looking names up.
-    const ALL: [Action; 49] = [
+    const ALL: [Action; 52] = [
         Action::Submit,
         Action::Normal,
         Action::CommandLine,
@@ -159,6 +162,9 @@ impl Action {
         Action::GoodWord,
         Action::WrongWord,
         Action::SwitchSpan,
+        Action::NextPanel,
+        Action::PrevPanel,
+        Action::Drill,
         Action::Run,
         Action::Left,
         Action::Right,
@@ -213,6 +219,9 @@ impl Action {
             Action::GoodWord => "good_word",
             Action::WrongWord => "wrong_word",
             Action::SwitchSpan => "switch_span",
+            Action::NextPanel => "next_panel",
+            Action::PrevPanel => "prev_panel",
+            Action::Drill => "drill",
             Action::Run => "run",
             Action::Left => "left",
             Action::Right => "right",
@@ -277,7 +286,10 @@ impl Action {
             Action::WrongWord => {
                 "log the word under the cursor as my mistake: I type the right form"
             }
-            Action::SwitchSpan => "today or this week",
+            Action::SwitchSpan => "today, this week, 30 days, all time",
+            Action::NextPanel => "the next panel: words, slips, repeat offenders",
+            Action::PrevPanel => "the panel before",
+            Action::Drill => "on a slip: drill it now; on a repeat offender: open the word",
             Action::Run => "run the command or search",
             Action::Left => "cursor left",
             Action::Right => "cursor right",
@@ -431,6 +443,11 @@ impl Default for Keymap {
             (progress, code(DownKey), Down),
             (progress, one('k'), Up),
             (progress, code(KeyCode::Up), Up),
+            (progress, one('l'), NextPanel),
+            (progress, code(KeyCode::Right), NextPanel),
+            (progress, one('h'), PrevPanel),
+            (progress, code(KeyCode::Left), PrevPanel),
+            (progress, code(Enter), Drill),
             (progress, one(':'), CommandLine),
             (progress, one('?'), Help),
             (progress, one('q'), Close),

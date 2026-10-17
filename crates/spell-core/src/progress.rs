@@ -1,8 +1,9 @@
 //! Overviews of my practice: the numbers behind `:today` and `spell today`.
 //!
 //! One read-only query layer over what practice already saves (`attempts`, `reviews`,
-//! `cards`), for a span of days: today, or the last 7 days. M5's slips view extends
-//! the same [`Progress`] with longer spans (30 days, all time) and more panels.
+//! `cards`, `writings`), for a span of days: today, the last 7 or 30 days, or all time.
+//! The slips panels (M5) come from here too: the trend of errors per 100 words, the
+//! error log's size and fixed words, and the repeat offenders.
 //!
 //! Every day here is a local day key (`day::key`), never a date computed in SQL, so
 //! "today" turns at `day_starts` like everywhere else. The seeded "outline" attempt is
@@ -22,13 +23,20 @@ pub enum Span {
     Day,
     /// Today and the 6 days before.
     Week,
+    /// Today and the 29 days before.
+    Month,
+    /// Since the first thing I did.
+    All,
 }
 
 impl Span {
-    pub fn days(self) -> i64 {
+    /// Days the span covers; `None` for all time (it starts at my first answer).
+    pub fn days(self) -> Option<i64> {
         match self {
-            Span::Day => 1,
-            Span::Week => 7,
+            Span::Day => Some(1),
+            Span::Week => Some(7),
+            Span::Month => Some(30),
+            Span::All => None,
         }
     }
 
@@ -36,14 +44,18 @@ impl Span {
         match self {
             Span::Day => "today",
             Span::Week => "this week",
+            Span::Month => "30 days",
+            Span::All => "all time",
         }
     }
 
-    /// Tab: the other span.
+    /// Tab: the next span, round again.
     pub fn next(self) -> Span {
         match self {
             Span::Day => Span::Week,
-            Span::Week => Span::Day,
+            Span::Week => Span::Month,
+            Span::Month => Span::All,
+            Span::All => Span::Day,
         }
     }
 }
@@ -59,6 +71,43 @@ pub struct WordLine {
     pub typed: Option<String>,
     /// That miss's first label.
     pub label: Option<Label>,
+}
+
+/// One week of the trend: my writing's words and errors (`writings`), for errors per
+/// 100 words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrendWeek {
+    /// The week's last day.
+    pub to: Date,
+    pub words: u32,
+    pub errors: u32,
+}
+
+impl TrendWeek {
+    /// Errors per 100 words; `None` for a week with no writing measured.
+    pub fn rate(&self) -> Option<f64> {
+        (self.words > 0).then(|| f64::from(self.errors) * 100.0 / f64::from(self.words))
+    }
+}
+
+/// The error log: every word I've misspelt, and how many are fixed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Log {
+    pub words: u32,
+    pub fixed: u32,
+    /// Fixed since the first of this month.
+    pub fixed_this_month: u32,
+}
+
+/// A word I keep missing: twice or more in the span, and not fixed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offender {
+    pub word_id: i64,
+    pub headword: String,
+    pub misses: u32,
+    /// My last wrong spelling of it.
+    pub last_wrong: Option<String>,
+    pub has_mnemonic: bool,
 }
 
 /// One day of the week panel.
@@ -92,6 +141,12 @@ pub struct Progress {
     pub week: Vec<DayLine>,
     /// Cards due on each of the next 7 days, today first (overdue ones count on today).
     pub ahead: Vec<(Date, u32)>,
+    /// Errors per 100 words, week by week: the last 12 weeks, oldest first (whatever
+    /// the span).
+    pub trend: Vec<TrendWeek>,
+    pub log: Log,
+    /// The words I miss most in the span, most first.
+    pub offenders: Vec<Offender>,
 }
 
 impl Progress {
@@ -107,7 +162,11 @@ pub fn progress(
     span: Span,
     new_per_day: u32,
 ) -> rusqlite::Result<Progress> {
-    let from = minus(today, span.days() - 1);
+    let from = match span.days() {
+        Some(days) => minus(today, days - 1),
+        None => first_day(conn)?.unwrap_or(today).min(today),
+    };
+    let span_days = (today - from).get_days() as u32 + 1;
     let (f, t) = (day::key(from), day::key(today));
     let count =
         |sql: &str| -> rusqlite::Result<u32> { conn.query_row(sql, params![f, t], |r| r.get(0)) };
@@ -168,14 +227,83 @@ pub fn progress(
             |r| r.get(0),
         )?,
         new_started,
-        new_limit: new_per_day * span.days() as u32,
+        new_limit: new_per_day * span_days,
         graded,
         right,
         words: words(conn, &f, &t)?,
         slips: slips(conn, &f, &t)?,
         week,
         ahead,
+        trend: trend(conn, today)?,
+        log: log(conn, today)?,
+        offenders: offenders(conn, &f, &t)?,
     })
+}
+
+/// The first day I answered anything, for "all time".
+fn first_day(conn: &Connection) -> rusqlite::Result<Option<Date>> {
+    let key: Option<String> = conn.query_row(
+        "SELECT min(day) FROM attempts WHERE context != 'seed'",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(key.and_then(|k| k.parse().ok()))
+}
+
+/// The last 12 weeks of measured writing, oldest first.
+fn trend(conn: &Connection, today: Date) -> rusqlite::Result<Vec<TrendWeek>> {
+    let mut weeks = Vec::new();
+    for n in (0..12).rev() {
+        let to = minus(today, 7 * n);
+        let from = minus(to, 6);
+        let (words, errors): (u32, u32) = conn.query_row(
+            "SELECT COALESCE(sum(words), 0), COALESCE(sum(errors), 0) FROM writings
+             WHERE ended_at IS NOT NULL AND day BETWEEN ?1 AND ?2",
+            params![day::key(from), day::key(to)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        weeks.push(TrendWeek { to, words, errors });
+    }
+    Ok(weeks)
+}
+
+/// The error log's size, and its fixed words (this month's too).
+fn log(conn: &Connection, today: Date) -> rusqlite::Result<Log> {
+    let month = jiff::civil::date(today.year(), today.month(), 1);
+    conn.query_row(
+        "SELECT count(*), COALESCE(sum(fixed), 0), COALESCE(sum(fixed_day >= ?1), 0)
+         FROM error_log",
+        [day::key(month)],
+        |r| {
+            Ok(Log {
+                words: r.get(0)?,
+                fixed: r.get(1)?,
+                fixed_this_month: r.get(2)?,
+            })
+        },
+    )
+}
+
+/// Words missed twice or more in the span and not fixed, most misses first.
+fn offenders(conn: &Connection, from: &str, to: &str) -> rusqlite::Result<Vec<Offender>> {
+    let mut stmt = conn.prepare(
+        "SELECT e.word_id, e.headword, count(*) AS n, e.last_wrong, e.has_mnemonic
+         FROM attempts a JOIN error_log e ON e.word_id = a.word_id
+         WHERE a.graded = 1 AND a.correct = 0 AND a.context != 'seed'
+           AND a.day BETWEEN ?1 AND ?2 AND NOT e.fixed
+         GROUP BY a.word_id HAVING n >= 2
+         ORDER BY n DESC, max(a.at) DESC LIMIT 10",
+    )?;
+    stmt.query_map(params![from, to], |r| {
+        Ok(Offender {
+            word_id: r.get(0)?,
+            headword: r.get(1)?,
+            misses: r.get(2)?,
+            last_wrong: r.get(3)?,
+            has_mnemonic: r.get(4)?,
+        })
+    })?
+    .collect()
 }
 
 /// A review that isn't a new word's first: it had a memory before, or the card was
@@ -514,5 +642,212 @@ mod tests {
         let p = f.progress(Span::Day);
         assert_eq!(p.words[0].misses, 1);
         assert_eq!(p.words[0].typed, None);
+    }
+    #[test]
+    fn spans_cycle_and_all_time_starts_at_my_first_answer() {
+        assert_eq!(Span::Day.next().next().next().next(), Span::Day);
+        let f = Fixture::new();
+        let col = f.word("colour");
+        f.attempt(
+            col,
+            "2026-09-01",
+            1,
+            ("color", "colour"),
+            true,
+            r#"["americanism"]"#,
+        );
+        f.attempt(
+            col,
+            "2026-10-01",
+            2,
+            ("color", "colour"),
+            true,
+            r#"["americanism"]"#,
+        );
+        let month = f.progress(Span::Month);
+        assert_eq!(month.from, date(2026, 9, 15));
+        assert_eq!(month.misses(), 1);
+        let all = f.progress(Span::All);
+        assert_eq!(all.from, date(2026, 9, 1));
+        assert_eq!(all.misses(), 2);
+        assert_eq!(all.new_limit, 10 * 44, "new words allowed over 44 days");
+    }
+
+    #[test]
+    fn the_trend_is_errors_per_100_words_by_week() {
+        let f = Fixture::new();
+        let conn = f.ledger.conn();
+        for (day, words, errors) in [
+            ("2026-10-14", 200, 4),
+            ("2026-10-10", 100, 3),
+            ("2026-09-20", 50, 5),
+        ] {
+            conn.execute(
+                "INSERT INTO writings (kind, words, errors, started_at, ended_at, day)
+                 VALUES ('check', ?1, ?2, 0, 1, ?3)",
+                params![words, errors, day],
+            )
+            .unwrap();
+        }
+        // Unfinished: not measured.
+        conn.execute(
+            "INSERT INTO writings (kind, words, errors, started_at, day)
+             VALUES ('check', 1000, 1000, 0, '2026-10-14')",
+            [],
+        )
+        .unwrap();
+        let p = f.progress(Span::Day);
+        assert_eq!(p.trend.len(), 12);
+        let this_week = p.trend[11];
+        assert_eq!(
+            (this_week.to, this_week.words, this_week.errors),
+            (TODAY, 300, 7)
+        );
+        assert!((this_week.rate().unwrap() - 7.0 / 3.0).abs() < 1e-9);
+        assert_eq!(p.trend[8].rate(), Some(10.0), "the week ending 23 Sep");
+        assert_eq!(p.trend[0].rate(), None, "nothing measured");
+    }
+
+    #[test]
+    fn the_log_and_the_repeat_offenders() {
+        let f = Fixture::new();
+        let sep = f.word("separate");
+        let rhy = f.word("rhythm");
+        let fixed = f.word("definitely");
+        for at in 1..=3 {
+            f.attempt(sep, "2026-10-12", at, ("seperate", "separate"), true, "[]");
+        }
+        f.attempt(rhy, "2026-10-13", 10, ("rythm", "rhythm"), true, "[]");
+        f.attempt(rhy, "2026-10-13", 11, ("rhythm", "rhythm"), true, "[]");
+        f.attempt(rhy, "2026-10-14", 12, ("rythym", "rhythm"), true, "[]");
+        f.attempt(
+            fixed,
+            "2026-10-01",
+            20,
+            ("definately", "definitely"),
+            true,
+            "[]",
+        );
+        f.attempt(
+            fixed,
+            "2026-10-01",
+            21,
+            ("definately", "definitely"),
+            true,
+            "[]",
+        );
+        f.ledger
+            .conn()
+            .execute(
+                "UPDATE cards SET fixed_day = '2026-10-05' WHERE word_id = ?1",
+                [fixed],
+            )
+            .unwrap();
+        f.ledger
+            .conn()
+            .execute(
+                "UPDATE words SET mnemonic = 'rhythm has your two hips' WHERE id = ?1",
+                [rhy],
+            )
+            .unwrap();
+        let p = f.progress(Span::Month);
+        assert_eq!(
+            p.log,
+            Log {
+                words: 3,
+                fixed: 1,
+                fixed_this_month: 1
+            }
+        );
+        let names: Vec<(&str, u32)> = p
+            .offenders
+            .iter()
+            .map(|o| (o.headword.as_str(), o.misses))
+            .collect();
+        assert_eq!(
+            names,
+            [("separate", 3), ("rhythm", 2)],
+            "a fixed word drops out"
+        );
+        assert_eq!(p.offenders[1].last_wrong.as_deref(), Some("rythym"));
+        assert!(p.offenders[1].has_mnemonic);
+        assert!(
+            f.progress(Span::Day).offenders.is_empty(),
+            "one miss today: no repeat"
+        );
+    }
+    /// A fake clock across the end of September: a word fixed on the last day of a month
+    /// counts as fixed in that month only, and a miss the next month unfixes it.
+    #[test]
+    fn fixed_this_month_turns_with_the_month() {
+        use crate::practice::record::{Caught, Judge, Slip, log_correct_try, log_slip};
+        use crate::scheduler::Scheduler;
+
+        let mut f = Fixture::new();
+        let id = f.word("separate");
+        let calendar = day::Calendar::new(jiff::tz::TimeZone::UTC, day::DEFAULT_DAY_STARTS);
+        let scheduler = Scheduler::new(0.9);
+        let judge = |at: &str| Judge {
+            now: at.parse().unwrap(),
+            calendar: &calendar,
+            scheduler: &scheduler,
+            spelling: crate::options::Spelling::Ise,
+            lexicon: None,
+        };
+        let slip = |f: &mut Fixture, at: &str| {
+            let slip = Slip {
+                target: "separate",
+                typed: "seperate",
+                caught: Caught::Check,
+                writing_id: None,
+            };
+            log_slip(f.ledger.conn_mut(), slip, judge(at)).unwrap();
+        };
+        let log_on =
+            |f: &Fixture, today: Date| progress(f.ledger.conn(), today, Span::Day, 10).unwrap().log;
+
+        // A miss in September, then a stability FSRS would reach after weeks of reviews.
+        slip(&mut f, "2026-09-10T10:00:00Z");
+        f.ledger
+            .conn()
+            .execute("UPDATE cards SET stability = 45 WHERE word_id = ?1", [id])
+            .unwrap();
+        for at in ["2026-09-29T10:00:00Z", "2026-09-30T10:00:00Z"] {
+            log_correct_try(f.ledger.conn(), "separate", judge(at)).unwrap();
+        }
+        assert_eq!(
+            log_on(&f, date(2026, 9, 30)).fixed,
+            0,
+            "two right: not fixed yet"
+        );
+        // The third right one at 02:00 on 1 October: before 04:00, still 30 September.
+        log_correct_try(f.ledger.conn(), "separate", judge("2026-10-01T02:00:00Z")).unwrap();
+        let fixed_day: Option<String> = f
+            .ledger
+            .conn()
+            .query_row(
+                "SELECT fixed_day FROM cards WHERE word_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fixed_day.as_deref(), Some("2026-09-30"));
+
+        let september = log_on(&f, date(2026, 9, 30));
+        assert_eq!((september.fixed, september.fixed_this_month), (1, 1));
+        let october = log_on(&f, date(2026, 10, 1));
+        assert_eq!(
+            (october.fixed, october.fixed_this_month),
+            (1, 0),
+            "still fixed, but it became fixed last month"
+        );
+
+        // A miss in October: not fixed any more, in any month.
+        slip(&mut f, "2026-10-05T10:00:00Z");
+        let after = log_on(&f, date(2026, 10, 5));
+        assert_eq!(
+            (after.words, after.fixed, after.fixed_this_month),
+            (1, 0, 0)
+        );
     }
 }

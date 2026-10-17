@@ -42,6 +42,9 @@ pub enum Selection {
     Captured { from: i64, to: i64 },
     /// Just these words, now: `spell learn`. Not limited by `new_per_day`.
     Words(Vec<i64>),
+    /// A slip label (`Enter` on it in the slips panel), by key: the words my error log
+    /// has with it, most missed first, then its pack's. Not limited by `new_per_day`.
+    Label(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +106,7 @@ pub fn build(
                 fill: Fill::Normal,
             });
         }
+        Selection::Label(key) => return label_batch(conn, today, limits, key, seen),
         Selection::Words(ids) => {
             return Ok(Batch {
                 words: ids
@@ -131,7 +135,10 @@ pub fn build(
         .collect();
     let new_allowed = match selection {
         Selection::Daily => new_left(conn, today, limits.new_per_day)?,
-        Selection::Pack(_) | Selection::Captured { .. } | Selection::Words(_) => size,
+        Selection::Pack(_)
+        | Selection::Captured { .. }
+        | Selection::Words(_)
+        | Selection::Label(_) => size,
     };
     let room = size.saturating_sub(words.len()).min(new_allowed);
     let unseen_new: Vec<i64> = new_words(conn, pack)?
@@ -142,7 +149,10 @@ pub fn build(
 
     match selection {
         // A pack drill fills up with the pack's other words, weakest first.
-        Selection::Pack(_) | Selection::Captured { .. } | Selection::Words(_) => {
+        Selection::Pack(_)
+        | Selection::Captured { .. }
+        | Selection::Words(_)
+        | Selection::Label(_) => {
             let room = size.saturating_sub(words.len());
             words.extend(
                 cards
@@ -189,6 +199,44 @@ pub fn captured(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<Vec<i
          ORDER BY w.captured_at, w.id",
     )?;
     stmt.query_map(params![from, to], |r| r.get(0))?.collect()
+}
+
+/// A label's drill: my own slips with it first (not fixed before fixed, most misses
+/// first), then the pack that teaches it, as `:practice <pack>` would choose them.
+fn label_batch(
+    conn: &Connection,
+    today: Date,
+    limits: Limits,
+    key: &str,
+    seen: &HashSet<i64>,
+) -> rusqlite::Result<Batch> {
+    let size = limits.session_size as usize;
+    let mut stmt = conn.prepare(
+        "SELECT a.word_id FROM attempts a, json_each(a.labels) l
+         JOIN error_log e ON e.word_id = a.word_id
+         JOIN cards c ON c.word_id = a.word_id
+         WHERE l.value = ?1 AND a.graded = 1 AND a.correct = 0 AND c.suspended = 0
+         GROUP BY a.word_id
+         ORDER BY e.fixed, e.misses DESC, max(a.at) DESC",
+    )?;
+    let mut words: Vec<i64> = stmt
+        .query_map([key], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?
+        .into_iter()
+        .filter(|id| !seen.contains(id))
+        .take(size)
+        .collect();
+    if let Some(label) = crate::labels::Label::from_key(key) {
+        let mut skip = seen.clone();
+        skip.extend(&words);
+        let pack = Selection::Pack(label.info().pack.to_string());
+        let more = build(conn, today, limits, &pack, &skip)?.words;
+        words.extend(more.into_iter().take(size.saturating_sub(words.len())));
+    }
+    Ok(Batch {
+        words,
+        fill: Fill::Normal,
+    })
 }
 
 /// New words I may still start today: `new_per_day` minus those already started.
@@ -548,5 +596,40 @@ mod tests {
         let mut words = batch.words.clone();
         words.sort();
         assert_eq!(words, vec![a, b, reviewed]);
+    }
+    #[test]
+    fn a_label_drills_my_slips_with_it_then_its_pack() {
+        let f = Fixture::new();
+        let missed_once = f.word("centre", "builtin", r#"["our-re"]"#);
+        let missed_twice = f.word("colour", "builtin", r#"["our-re"]"#);
+        let other_slip = f.word("separate", "builtin", "[]");
+        let pack_only = f.word("favour", "builtin", r#"["our-re"]"#);
+        let label = |id: i64, labels: &str| {
+            f.ledger
+                .conn()
+                .execute(
+                    "INSERT INTO attempts (word_id, target, typed, correct, graded, context,
+                                           labels, at, day)
+                     VALUES (?1, 'x', 'y', 0, 1, 'practice', ?2, 0, '2026-10-01')",
+                    params![id, labels],
+                )
+                .unwrap();
+        };
+        label(missed_once, r#"["our_re"]"#);
+        label(missed_twice, r#"["our_re"]"#);
+        label(missed_twice, r#"["our_re"]"#);
+        label(other_slip, r#"["unstressed_vowel"]"#);
+        let batch = f.build(limits(20, 0), &Selection::Label("our_re".into()), &[]);
+        assert_eq!(
+            batch.words,
+            vec![missed_twice, missed_once, pack_only],
+            "my slips first, most missed first, then the pack (new_per_day aside)"
+        );
+        let next = f.build(
+            limits(20, 0),
+            &Selection::Label("our_re".into()),
+            &batch.words,
+        );
+        assert!(next.words.is_empty() || !next.words.contains(&other_slip));
     }
 }

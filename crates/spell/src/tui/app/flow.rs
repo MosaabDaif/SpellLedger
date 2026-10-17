@@ -44,6 +44,8 @@ impl App {
         let pack = match &selection {
             Selection::Pack(slug) => Some(slug.clone()),
             Selection::Daily => None,
+            // The label being drilled (`sessions.pack`).
+            Selection::Label(key) => Some(key.clone()),
             // A word I just learnt is a capture too.
             Selection::Captured { .. } | Selection::Words(_) => Some("new".to_string()),
         };
@@ -234,6 +236,9 @@ impl App {
             // Giving up with hints is a miss with no wrong spelling.
             (!outcome.verdict.is_correct()).then_some(grade::normalise(&typed).as_str()),
         );
+        if outcome.unrated.is_none() && !outcome.correct {
+            self.nudge_mnemonic(shown.card.word_id, &shown.card.headword);
+        }
         self.refresh_counts();
         self.practice.screen = if outcome.verdict.is_correct() {
             Screen::Result {
@@ -256,6 +261,25 @@ impl App {
                 looking: covered,
             }
         };
+    }
+
+    /// A word's second miss: a nudge (it doesn't stop anything) to write a mnemonic.
+    fn nudge_mnemonic(&mut self, word_id: i64, headword: &str) {
+        let row: Option<(u32, bool)> = self
+            .ledger
+            .conn()
+            .query_row(
+                "SELECT misses, has_mnemonic FROM error_log WHERE word_id = ?1",
+                [word_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        if let Some((2, false)) = row {
+            self.info(&format!(
+                "{headword}: missed twice now · gm on the result screen writes a mnemonic, \
+                 or a split to say as it's spelt (Wed-nes-day)"
+            ));
+        }
     }
 
     /// The retype after a miss: it must be right to go on. It's saved as an ungraded

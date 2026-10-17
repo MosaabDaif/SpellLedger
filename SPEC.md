@@ -284,6 +284,15 @@ And these panels:
 - When a word reaches 2 misses, prompt me in the command line (without blocking) to write a mnemonic or a say-it-as-spelt split (Wed-nes-day, bus-i-ness) with `gm`. After later misses, show the mnemonic on the card.
 - The error log is a SQL view over `attempts`: every word I've misspelt at least once.
 
+As built (M5):
+- `Tab` cycles today → this week → 30 days → all time (from my first answer). `:slips` opens the view on the last 30 days with the cursor on the slips. The statusline names the span.
+- `h` / `l` move between the panels that have a cursor (words, slips, repeat offenders; the one with the cursor has a bright border), `j` / `k` move within one. `Enter` on a slip drills it now: the words in my error log with that label (not fixed first, most missed first), then the label's pack, as `:practice <pack>` chooses them, beyond `new_per_day`. `Enter` on a repeat offender opens its word (`gm` writes a mnemonic there); `q` comes back to the view. Under the slips, the label under the cursor shows its fix tip and pack.
+- **Trend:** a 12-cell sparkline, one cell per week of the last 12, of errors per 100 words from finished `writings` rows (`·` for a week with nothing measured), with the latest week's figure; then the error log's size, how many are fixed, and how many became fixed since the first of this month.
+- **Repeat offenders:** words missed twice or more in the span and not fixed, most misses first (up to 10), with my last wrong spelling and ✎ when I have a mnemonic.
+- **Fixed** is stored as `cards.fixed_day`, the local day the rule became true (migration 008; M5.1 of the review, kept as a day key like every other day column). Every save of a graded attempt, and a 1–4 override, re-checks the rule; a graded miss clears it. The error log's `fixed` reads it.
+- The mnemonic nudge comes on a word's second graded miss when it has no mnemonic yet. A mnemonic shows on Study, on the result screen, and on the retype screen after a miss while the word is in view (never while it's covered: a split would spell it out).
+- `spell today` has the same spans and panels; it's read-only, so `Enter` does nothing there.
+
 ## The 14-day plan (optional)
 
 - `:plan start` begins the programme and `:plan stop` ends it early. Day N counts from the start; missing a day doesn't skip content. The statusline shows the day only while the plan runs.

@@ -24,30 +24,85 @@ use spell_core::progress::{Progress, Span as Range, WordLine};
 
 use super::theme::Theme;
 
-/// What the view shows besides the data: which span, and how far the words list has
-/// scrolled.
+/// The panels `j` and `k` move in (`h` and `l` go between them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Words,
+    Slips,
+    Offenders,
+}
+
+/// What the view shows besides the data: which span, which panel has the cursor, and
+/// where it is in each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProgressView {
     pub span: Range,
+    pub panel: Panel,
+    /// The first word shown.
     pub scroll: usize,
+    /// The label under the cursor in the slips panel.
+    pub slip: usize,
+    /// The word under the cursor among the repeat offenders.
+    pub offender: usize,
+    /// Enter drills a slip: in the app, not in `spell today` (read-only).
+    pub drills: bool,
 }
 
 impl ProgressView {
     pub fn new(span: Range) -> ProgressView {
-        ProgressView { span, scroll: 0 }
+        ProgressView {
+            span,
+            panel: Panel::Words,
+            scroll: 0,
+            slip: 0,
+            offender: 0,
+            drills: true,
+        }
     }
 
-    /// Tab: the other span, from the top.
+    /// `:slips`: the last 30 days, the cursor on the slips.
+    pub fn slips() -> ProgressView {
+        ProgressView {
+            panel: Panel::Slips,
+            ..ProgressView::new(Range::Month)
+        }
+    }
+
+    /// Tab: the next span, every cursor back at the top.
     pub fn switch(&mut self) {
         self.span = self.span.next();
         self.scroll = 0;
+        self.slip = 0;
+        self.offender = 0;
     }
 
-    pub fn scroll_by(&mut self, n: isize, words: usize) {
-        self.scroll = self
-            .scroll
-            .saturating_add_signed(n)
-            .min(words.saturating_sub(1));
+    /// `l` (and `h`, backwards): the next panel.
+    pub fn next_panel(&mut self, forward: bool) {
+        let order = [Panel::Words, Panel::Slips, Panel::Offenders];
+        let at = order.iter().position(|&p| p == self.panel).unwrap_or(0);
+        let n = order.len();
+        self.panel = order[if forward {
+            (at + 1) % n
+        } else {
+            (at + n - 1) % n
+        }];
+    }
+
+    /// `j`, `k`: down or up in the focused panel, staying inside it.
+    pub fn move_by(&mut self, n: isize, p: &Progress) {
+        let (at, len) = match self.panel {
+            Panel::Words => (&mut self.scroll, p.words.len()),
+            Panel::Slips => (&mut self.slip, p.slips.len()),
+            Panel::Offenders => (&mut self.offender, p.offenders.len()),
+        };
+        *at = at.saturating_add_signed(n).min(len.saturating_sub(1));
+    }
+
+    /// After the data is read again: the cursors stay inside the lists.
+    pub fn keep_inside(&mut self, p: &Progress) {
+        self.scroll = self.scroll.min(p.words.len().saturating_sub(1));
+        self.slip = self.slip.min(p.slips.len().saturating_sub(1));
+        self.offender = self.offender.min(p.offenders.len().saturating_sub(1));
     }
 }
 
@@ -65,14 +120,18 @@ pub fn render(
 ) {
     let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
     header_line(p, keys, header.width as usize, theme).render(header, buf);
-    let slips_height = (p.slips.len() as u16).clamp(1, 6) + 2;
+    // The slips: up to 6 labels, then the one under the cursor's tip and pack.
+    let slips_height =
+        (p.slips.len() as u16).clamp(1, 6) + 2 + if p.slips.is_empty() { 0 } else { 2 };
+    let offenders_height = (p.offenders.len() as u16).clamp(1, 5) + 2;
     if area.width >= TWO_COLUMNS {
         let [left, right] =
             Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])
                 .areas(body);
-        let [numbers, week, _] = Layout::vertical([
+        let [numbers, week, trend, offenders] = Layout::vertical([
             Constraint::Length(6),
             Constraint::Length(8),
+            Constraint::Length(5),
             Constraint::Fill(1),
         ])
         .areas(left);
@@ -80,40 +139,70 @@ pub fn render(
             Layout::vertical([Constraint::Fill(1), Constraint::Length(slips_height)]).areas(right);
         numbers_box(p, numbers, buf, theme);
         week_box(p, week, buf, theme);
+        trend_box(p, trend, buf, theme);
+        offenders_box(view, p, offenders, buf, theme);
         words_box(view, p, words, buf, theme);
-        slips_box(p, slips, buf, theme);
+        slips_box(view, p, slips, buf, theme);
     } else {
-        // A short pane drops whole boxes rather than squashing them all: the week
-        // goes first, then the slips. Practice and at least a few words always stay.
+        // A short pane drops whole boxes rather than squashing them all, keeping the
+        // practice numbers and some words: the slips stay longest, the week goes first.
         const WORDS: u16 = 5;
-        let with_slips = body.height >= 6 + slips_height + WORDS;
-        let with_week = with_slips && body.height >= 6 + slips_height + 8 + WORDS;
+        let mut room = body.height.saturating_sub(6 + WORDS);
+        let mut fits = |height: u16| {
+            let ok = height <= room;
+            if ok {
+                room -= height;
+            }
+            ok
+        };
+        let with_slips = fits(slips_height);
+        let with_trend = fits(5);
+        let with_offenders = fits(offenders_height);
+        let with_week = fits(8);
         let mut heights = vec![Constraint::Length(6)];
-        if with_slips {
-            heights.push(Constraint::Length(slips_height));
-        }
-        if with_week {
-            heights.push(Constraint::Length(8));
+        for (on, height) in [
+            (with_slips, slips_height),
+            (with_trend, 5),
+            (with_offenders, offenders_height),
+            (with_week, 8),
+        ] {
+            if on {
+                heights.push(Constraint::Length(height));
+            }
         }
         heights.push(Constraint::Fill(1));
         let areas = Layout::vertical(heights).split(body);
+        let mut next = 0;
+        let mut area = || {
+            next += 1;
+            areas[next]
+        };
         numbers_box(p, areas[0], buf, theme);
         if with_slips {
-            slips_box(p, areas[1], buf, theme);
+            slips_box(view, p, area(), buf, theme);
+        }
+        if with_trend {
+            trend_box(p, area(), buf, theme);
+        }
+        if with_offenders {
+            offenders_box(view, p, area(), buf, theme);
         }
         if with_week {
-            week_box(p, areas[2], buf, theme);
+            week_box(p, area(), buf, theme);
         }
         words_box(view, p, areas[areas.len() - 1], buf, theme);
     }
 }
 
-/// `today · Wed 14 Oct` or `this week · 8 Oct–14 Oct`, and the keys on the right when
-/// they fit.
+/// `today · Wed 14 Oct`, `this week · 8 Oct–14 Oct`, `all time · since 1 Sep 2026`, and
+/// the keys on the right when they fit.
 fn header_line<'a>(p: &Progress, keys: &'a str, width: usize, theme: &Theme) -> Line<'a> {
     let when = match p.span {
         Range::Day => p.to.strftime("%a %-d %b").to_string(),
-        Range::Week => format!("{}–{}", p.from.strftime("%-d %b"), p.to.strftime("%-d %b")),
+        Range::Week | Range::Month => {
+            format!("{}–{}", p.from.strftime("%-d %b"), p.to.strftime("%-d %b"))
+        }
+        Range::All => format!("since {}", p.from.strftime("%-d %b %Y")),
     };
     let title = format!(" {} · {when}", p.span.name());
     let fits = |k: &str| width > title.chars().count() + k.chars().count() + 1;
@@ -132,6 +221,16 @@ fn boxed<'a>(title: String, theme: &Theme) -> Block<'a> {
         .border_type(BorderType::Rounded)
         .border_style(theme.dim)
         .title(Span::styled(format!(" {title} "), theme.heading))
+}
+
+/// A box the cursor is in: its border stands out, so `j` and `k` say where they act.
+fn focused<'a>(title: String, on: bool, theme: &Theme) -> Block<'a> {
+    let block = boxed(title, theme);
+    if on {
+        block.border_style(theme.heading)
+    } else {
+        block
+    }
 }
 
 fn numbers_box(p: &Progress, area: Rect, buf: &mut Buffer, theme: &Theme) {
@@ -287,7 +386,11 @@ fn bars(values: &[Option<f64>]) -> String {
 
 /// Every word answered in the span: ✗ with what I typed and why, or ✓.
 fn words_box(view: &ProgressView, p: &Progress, area: Rect, buf: &mut Buffer, theme: &Theme) {
-    let block = boxed(format!("words {}", p.words.len()), theme);
+    let block = focused(
+        format!("words {}", p.words.len()),
+        view.panel == Panel::Words,
+        theme,
+    );
     let inner = block.inner(area);
     block.render(area, buf);
     if p.words.is_empty() {
@@ -335,9 +438,10 @@ fn words_box(view: &ProgressView, p: &Progress, area: Rect, buf: &mut Buffer, th
     Paragraph::new(lines).render(inner, buf);
 }
 
-/// The span's labels as bars.
-fn slips_box(p: &Progress, area: Rect, buf: &mut Buffer, theme: &Theme) {
-    let block = boxed("slips".to_string(), theme);
+/// The span's labels as bars; the one under the cursor with its fix tip and pack.
+fn slips_box(view: &ProgressView, p: &Progress, area: Rect, buf: &mut Buffer, theme: &Theme) {
+    let on = view.panel == Panel::Slips;
+    let block = focused("slips".to_string(), on, theme);
     let inner = block.inner(area);
     block.render(area, buf);
     if p.slips.is_empty() {
@@ -355,22 +459,151 @@ fn slips_box(p: &Progress, area: Rect, buf: &mut Buffer, theme: &Theme) {
         .unwrap_or(0);
     let name_w = longest.min(width.saturating_sub(1 + 8 + 5));
     let room = width.saturating_sub(1 + name_w + 1 + 5).max(2);
-    let lines: Vec<Line> = p
+    let rows = (inner.height as usize).saturating_sub(2).max(1);
+    let skip = view.slip.saturating_sub(rows - 1);
+    let mut lines: Vec<Line> = p
         .slips
         .iter()
-        .take(inner.height as usize)
-        .map(|(label, n)| {
+        .enumerate()
+        .skip(skip)
+        .take(rows)
+        .map(|(i, (label, n))| {
             let len =
                 (((f64::from(*n) / f64::from(max)) * room as f64).ceil() as usize).clamp(1, room);
+            let name_style = if on && i == view.slip {
+                theme.selection
+            } else {
+                theme.text
+            };
             Line::from(vec![
-                Span::raw(format!(" {:<name_w$} ", fit(label.info().name, name_w))),
+                Span::raw(" "),
+                Span::styled(
+                    format!("{:<name_w$}", fit(label.info().name, name_w)),
+                    name_style,
+                ),
+                Span::raw(" "),
                 Span::styled("⣿".repeat(len), theme.miss),
                 Span::raw(" ".repeat(room - len)),
                 Span::raw(format!("{n:>4} ")),
             ])
         })
         .collect();
+    if let Some((label, _)) = p.slips.get(view.slip) {
+        let info = label.info();
+        let drill = if on && view.drills {
+            " · Enter drills it"
+        } else {
+            ""
+        };
+        lines.push(Line::styled(
+            fit(&format!(" {}", info.tip), width),
+            theme.text,
+        ));
+        lines.push(Line::styled(
+            fit(&format!(" pack {}{drill}", info.pack), width),
+            theme.dim,
+        ));
+    }
     Paragraph::new(lines).render(inner, buf);
+}
+
+/// Errors per 100 words over the last 12 weeks, and the error log's size.
+fn trend_box(p: &Progress, area: Rect, buf: &mut Buffer, theme: &Theme) {
+    let block = boxed("trend".to_string(), theme);
+    let inner = block.inner(area);
+    block.render(area, buf);
+    let rates: Vec<Option<f64>> = p.trend.iter().map(|w| w.rate()).collect();
+    let top = rates.iter().flatten().fold(0.0_f64, |a, &b| a.max(b));
+    let scaled: Vec<Option<f64>> = rates
+        .iter()
+        .map(|r| r.map(|r| if top > 0.0 { r / top } else { 0.0 }))
+        .collect();
+    let latest = rates
+        .iter()
+        .rev()
+        .flatten()
+        .next()
+        .map_or("—".to_string(), |r| format!("{r:.1}"));
+    let width = inner.width as usize;
+    let log = p.log;
+    let lines = vec![
+        Line::from(vec![
+            Span::raw(" per 100 words  "),
+            // A falling line is good news: errors are misspellings, so red.
+            Span::styled(spark(&scaled), theme.miss),
+            Span::raw(format!("{latest:>6}")),
+        ]),
+        Line::raw(fit(
+            &format!(" error log {} words · {} fixed", log.words, log.fixed),
+            width,
+        )),
+        Line::styled(
+            fit(
+                &format!(" fixed this month {}", log.fixed_this_month),
+                width,
+            ),
+            theme.meter,
+        ),
+    ];
+    Paragraph::new(lines).render(inner, buf);
+}
+
+/// The words I keep missing: my last wrong spelling, how often, ✎ if I have a mnemonic.
+fn offenders_box(view: &ProgressView, p: &Progress, area: Rect, buf: &mut Buffer, theme: &Theme) {
+    let on = view.panel == Panel::Offenders;
+    let block = focused(format!("repeat offenders {}", p.offenders.len()), on, theme);
+    let inner = block.inner(area);
+    block.render(area, buf);
+    if p.offenders.is_empty() {
+        Paragraph::new(Line::styled(" none missed twice", theme.dim)).render(inner, buf);
+        return;
+    }
+    let word_w = p
+        .offenders
+        .iter()
+        .map(|o| o.headword.chars().count())
+        .max()
+        .unwrap_or(0);
+    let rows = inner.height as usize;
+    let skip = view.offender.saturating_sub(rows.saturating_sub(1));
+    let width = inner.width as usize;
+    let lines: Vec<Line> = p
+        .offenders
+        .iter()
+        .enumerate()
+        .skip(skip)
+        .take(rows)
+        .map(|(i, o)| {
+            let style = if on && i == view.offender {
+                theme.selection
+            } else {
+                theme.text
+            };
+            let mark = if o.has_mnemonic { " ✎" } else { "" };
+            let wrong = o.last_wrong.clone().unwrap_or_default();
+            let used = 1 + word_w + 2 + 4;
+            Line::from(vec![
+                Span::raw(" "),
+                Span::styled(format!("{:<word_w$}", o.headword), style),
+                Span::raw(format!(" ×{:<2}", o.misses)),
+                Span::styled(fit(&wrong, width.saturating_sub(used + 2)), theme.miss),
+                Span::styled(mark, theme.dim),
+            ])
+        })
+        .collect();
+    Paragraph::new(lines).render(inner, buf);
+}
+
+/// `▁▃▅·█`: one cell per value, `·` for none (the trend's 12 weeks in 12 cells).
+fn spark(values: &[Option<f64>]) -> String {
+    const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    values
+        .iter()
+        .map(|v| match v {
+            None => '·',
+            Some(f) => LEVELS[((f.clamp(0.0, 1.0) * 7.0).round() as usize).min(7)],
+        })
+        .collect()
 }
 
 /// Cuts `text` to `width` characters, ending in `…` when cut.
@@ -404,14 +637,29 @@ mod tests {
     }
 
     #[test]
-    fn scrolling_stays_in_the_list() {
+    fn the_cursor_stays_in_its_panel() {
+        let p = super::snapshots::sample(Range::Day);
         let mut view = ProgressView::new(Range::Day);
-        view.scroll_by(5, 3);
-        assert_eq!(view.scroll, 2);
-        view.scroll_by(-9, 3);
+        view.move_by(9, &p);
+        assert_eq!(view.scroll, 3, "4 words");
+        view.move_by(-9, &p);
         assert_eq!(view.scroll, 0);
+        view.next_panel(true);
+        assert_eq!(view.panel, Panel::Slips);
+        view.move_by(1, &p);
+        assert_eq!((view.slip, view.scroll), (1, 0), "only the slips move");
+        view.next_panel(true);
+        view.next_panel(true);
+        assert_eq!(view.panel, Panel::Words, "round again");
+        view.next_panel(false);
+        assert_eq!(view.panel, Panel::Offenders);
         view.switch();
-        assert_eq!(view.span, Range::Week);
+        assert_eq!(
+            (view.span, view.slip),
+            (Range::Week, 0),
+            "a new span starts at the top"
+        );
+        assert_eq!(ProgressView::slips().panel, Panel::Slips);
     }
 }
 
@@ -422,14 +670,16 @@ mod snapshots {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use spell_core::labels::Label;
-    use spell_core::progress::{DayLine, WordLine};
+    use spell_core::progress::{DayLine, Log, Offender, TrendWeek, WordLine};
 
     /// A day with some of everything, on fixed dates.
-    fn sample(span: Range) -> Progress {
+    pub(super) fn sample(span: Range) -> Progress {
         let to = date(2026, 10, 14);
         let from = match span {
             Range::Day => to,
             Range::Week => date(2026, 10, 8),
+            Range::Month => date(2026, 9, 15),
+            Range::All => date(2026, 9, 1),
         };
         let word = |headword: &str, misses, typed: Option<&str>, label| WordLine {
             headword: headword.into(),
@@ -474,6 +724,34 @@ mod snapshots {
             ahead: (0..7)
                 .map(|n| (date(2026, 10, 14 + n), [4, 11, 7, 0, 9, 3, 5][n as usize]))
                 .collect(),
+            trend: (0..12)
+                .map(|n| TrendWeek {
+                    to: date(2026, 7, 22) + jiff::Span::new().days(7 * n),
+                    words: [0, 0, 300, 250, 0, 400, 380, 500, 420, 610, 300, 450][n as usize],
+                    errors: [0, 0, 12, 9, 0, 10, 8, 9, 6, 8, 3, 4][n as usize],
+                })
+                .collect(),
+            log: Log {
+                words: 42,
+                fixed: 8,
+                fixed_this_month: 3,
+            },
+            offenders: vec![
+                Offender {
+                    word_id: 1,
+                    headword: "separate".into(),
+                    misses: 4,
+                    last_wrong: Some("seperate".into()),
+                    has_mnemonic: true,
+                },
+                Offender {
+                    word_id: 2,
+                    headword: "rhythm".into(),
+                    misses: 2,
+                    last_wrong: Some("rythm".into()),
+                    has_mnemonic: false,
+                },
+            ],
         }
     }
 
@@ -487,7 +765,7 @@ mod snapshots {
                 render(
                     &view,
                     &p,
-                    "Tab day/week · q quit",
+                    "Tab span · h l panel · q quit",
                     f.area(),
                     f.buffer_mut(),
                     &theme,
@@ -505,6 +783,16 @@ mod snapshots {
     #[test]
     fn snapshot_week_wide() {
         insta::assert_snapshot!(draw(Range::Week, 80, 24));
+    }
+
+    #[test]
+    fn snapshot_month_wide() {
+        insta::assert_snapshot!(draw(Range::Month, 80, 28));
+    }
+
+    #[test]
+    fn snapshot_all_time_wide() {
+        insta::assert_snapshot!(draw(Range::All, 80, 28));
     }
 
     /// A short pane still shows some words (the boxes above give way).
@@ -554,6 +842,9 @@ mod colours {
                 })
                 .collect(),
             ahead: vec![(to, 12); 7],
+            trend: Vec::new(),
+            log: Default::default(),
+            offenders: Vec::new(),
         }
     }
 

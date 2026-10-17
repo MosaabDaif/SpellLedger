@@ -269,6 +269,13 @@ mod tests {
                 rusqlite::params![word_id, typed, correct, graded, at],
             )
             .unwrap();
+        // As practice does after every graded attempt.
+        crate::practice::record::refresh_fixed(
+            ledger.conn(),
+            word_id,
+            jiff::civil::date(2026, 10, 12),
+        )
+        .unwrap();
     }
 
     /// (misses, last_wrong, fixed) for a word, or None if it's not in the log.
