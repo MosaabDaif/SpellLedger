@@ -38,8 +38,9 @@ pub fn run(app: &mut App) -> anyhow::Result<()> {
             terminal::set_cursor_shape(&mut term, new)?;
             shape = wanted;
         }
-        // While keys of a mapping are pending, wait only until `timeoutlen` runs out.
-        match app.deadline() {
+        // While keys of a mapping are pending, wait only until `timeoutlen` runs out; with
+        // a change not yet saved, only until it's due.
+        match app.deadline().into_iter().chain(app.place_deadline()).min() {
             Some(deadline) => {
                 let wait = deadline.saturating_duration_since(Instant::now());
                 if event::poll(wait)? {

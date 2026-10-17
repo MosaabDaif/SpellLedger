@@ -11,6 +11,7 @@
 use jiff::Timestamp;
 use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
 
 use super::card::{self, Card, Mode};
 use crate::align::{Op, align};
@@ -51,7 +52,7 @@ impl Judge<'_> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Outcome {
     pub attempt_id: i64,
     /// What I typed, tidied (as saved).
@@ -71,7 +72,7 @@ pub struct Outcome {
     pub unrated: Option<Unrated>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Unrated {
     /// Study is a copy of a word just shown.
     Study,
@@ -81,7 +82,7 @@ pub enum Unrated {
     NotDue,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub id: i64,
     pub rating: Rating,

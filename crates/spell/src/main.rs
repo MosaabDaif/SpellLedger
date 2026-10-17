@@ -22,10 +22,13 @@ use tui::Start;
 
 /// A terminal companion for writing correct British English.
 ///
-/// Run with no arguments to practise.
+/// Run with no arguments to practise, back where I left off.
 #[derive(Parser)]
 #[command(name = "spell", version)]
 struct Cli {
+    /// Start a new practice session instead of going back to where I left off.
+    #[arg(long)]
+    fresh: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -110,7 +113,8 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let paths = Paths::from_env().context("could not find your home directory")?;
     match cli.command {
-        None => practise(paths, Start::Daily),
+        None if cli.fresh => practise(paths, Start::Daily),
+        None => practise(paths, Start::Resume),
         Some(Command::Practice { pack, new }) => {
             let start = match (pack, new) {
                 (_, true) => Start::Captures,

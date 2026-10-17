@@ -40,6 +40,14 @@ impl EditMode {
     }
 }
 
+/// Where the cursor was and whether I was typing: what resuming puts back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Spot {
+    pub line: usize,
+    pub col: usize,
+    pub typing: bool,
+}
+
 /// What `y`, `d`, `c` and `x` keep for `p`: the editor's own register.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Register {
@@ -229,6 +237,31 @@ impl Editor {
 
     pub fn mode(&self) -> EditMode {
         self.mode
+    }
+
+    pub fn spot(&self) -> Spot {
+        Spot {
+            line: self.cursor.line,
+            col: self.cursor.col,
+            typing: self.mode.is_typing(),
+        }
+    }
+
+    /// Back to a spot (resuming): the cursor there, kept inside the text, and in INSERT
+    /// if I was typing. Typing at the end of a line goes on after its last character.
+    pub fn return_to(&mut self, spot: Spot) {
+        self.escape();
+        let line = spot.line.min(self.buf.line_count() - 1);
+        let len = self.buf.line_len(line);
+        if spot.typing && len > 0 && spot.col >= len {
+            self.set_cursor(Pos::new(line, len - 1));
+            self.handle(Key::plain('a'));
+        } else {
+            self.set_cursor(Pos::new(line, spot.col));
+            if spot.typing {
+                self.handle(Key::plain('i'));
+            }
+        }
     }
 
     pub fn cursor(&self) -> Pos {

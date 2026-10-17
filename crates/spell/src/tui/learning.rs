@@ -46,6 +46,16 @@ impl Learning {
         }
     }
 
+    /// The list as resuming left it: its editor, cursor and mode as they were.
+    pub fn with_editor(editor: Editor) -> Learning {
+        Learning {
+            editor,
+            entries: Vec::new(),
+            known: HashMap::new(),
+            scroll: 0,
+        }
+    }
+
     /// The entry for the editor's line `line`, if it has a word.
     pub fn entry_at(&self, line: usize) -> Option<&Entry> {
         self.entries.iter().find(|e| e.line == line)

@@ -12,13 +12,14 @@
 use jiff::Span as Days;
 use jiff::civil::Date;
 use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 
 use crate::day;
 use crate::labels::Label;
 use crate::practice::record;
 
 /// How far back an overview looks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Span {
     Day,
     /// Today and the 6 days before.

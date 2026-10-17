@@ -156,7 +156,7 @@ s.keymap.set("n", "<leader>h", "hint")
 
 ## Start-up and daily practice
 
-`spell` with no arguments opens straight into practice, in INSERT mode, on the first card. No menu, no setup, no questions. The queue builds itself in this order:
+`spell` with no arguments opens straight into practice, in INSERT mode, on the first card (or back where I left off: see **Resume** below). No menu, no setup, no questions. The queue builds itself in this order:
 
 1. Due words from my error log, lowest recall probability (FSRS retrievability) first.
 2. Other due reviews, lowest recall probability first.
@@ -166,6 +166,15 @@ s.keymap.set("n", "<leader>h", "hint")
 - After a break, never dump the whole backlog. Each session still has `session_size` cards, picked by lowest recall probability, so overdue words spread over the next few days.
 - If nothing is due and the new-word limit is used up (coming back later the same day), start more new words automatically, beyond the limit (`Nothing due · 20 more new words, beyond today's 20`): FSRS has nothing to review before tomorrow, and repeating the words just done would look like forgetting them. Only when no new words are left at all, start my weakest words (`Nothing due · practising your weakest words`), unseen ones first. Never show an empty screen.
 - Save every answer immediately, so `:q` or `Ctrl-c` can quit at any moment without losing anything.
+
+**Resume.** However `spell` closed (`:q`, `Ctrl-c`, a closed terminal, a dropped SSH session), `spell` with no arguments comes back exactly where I was, and the command line says so (`resumed: practice 7/20 · draft`):
+
+- **Practice:** the same batch, card, order and pending re-shows, in the same screen (Study, Recall, the retype, the result) with what I'd typed in the box and its mode. Answers are saved when given, so resuming never grades one twice. A resumed sitting is a `sessions` row of its own. If the day has turned (`day_starts`) since, the old batch is dropped and today's queue built.
+- **`:draft`:** all its text, unsaved changes included, with the cursor, mode and timer (it goes on from where it was). Quitting saves and measures it as before; resuming reopens the same `writings` row, so it's measured once.
+- **A file** (`:e`, `spell check <file>`): reopened at the same cursor. Only its path, cursor and a hash of its text as last opened or saved are kept, never the text; a file that changed on disk since is opened fresh, and one that's gone isn't. Unsaved edits stop `:q` and `Ctrl-c` (E37). A file closed with `:q` stays closed. Text checked from stdin can't come back.
+- **The learning list and the progress view:** the same view, span, panel and cursor; the list with its text, cursor and mode.
+- Saved after every answer, view change and Esc, and every 3 seconds while I type, so a killed terminal loses at most those seconds. It's versioned JSON in `meta` (`resume`). A part that can't be used (a word deleted or edited, a file gone, a place saved by another version or damaged) is dropped with one line saying so, and the app starts as usual.
+- `spell --fresh` and `:practice` start a new practice session (the draft, file or view still come back). `spell practice …` and `spell learn <word>` choose their practice, closing a draft first (saved and measured). `spell check`, `spell try` and `spell learn` with no word carry on the practice I left underneath. `spell today` and the other commands never write it.
 
 **First run:** create the database, seed the built-in packs, put "outline" in the error log as entry #1 (I wrote it as "out line"), show the start hint, and go straight to practice.
 

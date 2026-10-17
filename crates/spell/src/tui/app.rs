@@ -128,6 +128,11 @@ pub struct App {
     try_quits: bool,
     /// What `spell try` prints when the app has closed.
     farewell: Option<String>,
+    /// The resume place as last written (see `app/resume.rs`), what was on screen
+    /// then, and when a change made since is due to be saved.
+    place_written: String,
+    place_moment: String,
+    place_due: Option<Instant>,
     quit: bool,
 }
 
@@ -147,6 +152,9 @@ pub struct Setup {
 /// What to practise first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
+    /// Plain `spell`: back where I left off (see `app/resume.rs`).
+    Resume,
+    /// `spell --fresh`, `spell practice`: a new session of the daily queue.
     Daily,
     Pack(String),
     /// Today's captures (`spell practice --new`).
@@ -222,12 +230,42 @@ impl App {
             correcting: None,
             try_quits: false,
             farewell: None,
+            place_written: String::new(),
+            place_moment: String::new(),
+            place_due: None,
             quit: false,
         };
         app.load_mappings();
-        // `spell` opens straight into practice, on the first card.
+        // `spell` opens straight into practice: where I left off, or on the first card.
+        let mut resumed = resume::Resumed::default();
+        let (practice, views) = match app.saved_place(&mut resumed) {
+            Some(place) => (place.practice, Some(place.views)),
+            None => (None, None),
+        };
+        let chooses_practice = matches!(
+            start,
+            Start::Daily | Start::Pack(_) | Start::Captures | Start::Learn(..)
+        );
+        if matches!(start, Start::Pack(_) | Start::Captures | Start::Learn(..)) {
+            // The draft or list I left comes back first, so practice closes it as
+            // usual: a draft saved and measured, the list kept.
+            if let Some(views) = views {
+                app.resume_views(views, &mut resume::Resumed::default());
+            }
+        } else {
+            if chooses_practice || !app.resume_practice(practice, &mut resumed) {
+                app.start_practice(Selection::Daily);
+            }
+            if let Some(views) = views {
+                app.resume_views(views, &mut resumed);
+            }
+        }
         match start {
-            Start::Daily => app.start_practice(Selection::Daily),
+            Start::Resume | Start::Daily => {
+                if let Some(line) = resumed.message() {
+                    app.info(&line);
+                }
+            }
             Start::Pack(slug) => app.practice_command(&slug),
             Start::Captures => app.practice_command("new"),
             Start::Learn(word_id, report) => {
@@ -235,15 +273,12 @@ impl App {
                 app.info(&report);
             }
             Start::Check { path, text } => {
-                app.start_practice(Selection::Daily);
+                // A draft I left is saved and measured first.
+                app.close_writing(false);
                 app.open_text(path, &text, true);
             }
-            Start::Learning(more) => {
-                app.start_practice(Selection::Daily);
-                app.open_learning(&more);
-            }
+            Start::Learning(more) => app.open_learning(&more),
             Start::Try(word) => {
-                app.start_practice(Selection::Daily);
                 app.try_quits = true;
                 app.try_command(&word);
                 // Nothing to show (no dictionary data): say why in the shell, and go.
@@ -272,6 +307,7 @@ impl App {
         if app.message.is_none() {
             app.welcome();
         }
+        app.save_place();
         app
     }
 
@@ -374,6 +410,7 @@ impl App {
                         .for_each(|c| prompt.line.insert(c));
                     prompt.edited();
                 }
+                self.note_change(Instant::now());
             }
             // A resize needs nothing: the next draw uses the new size.
             _ => {}
@@ -385,7 +422,12 @@ impl App {
         self.handle_key_at(event, Instant::now());
     }
 
-    pub fn handle_key_at(&mut self, mut event: KeyEvent, now: Instant) {
+    pub fn handle_key_at(&mut self, event: KeyEvent, now: Instant) {
+        self.dispatch_key(event, now);
+        self.note_change(now);
+    }
+
+    fn dispatch_key(&mut self, mut event: KeyEvent, now: Instant) {
         // A terminal sends Alt-x as ESC then x, so a fast Esc followed by `:` (or two
         // keys that arrive in one read over SSH or through tmux) reaches us as Alt-:.
         // Nothing is bound to Alt, so split it back into Esc and the key.
@@ -426,6 +468,7 @@ impl App {
     /// Called when no key came in before [`App::deadline`]: the pending keys are
     /// taken as they are.
     pub fn tick(&mut self, now: Instant) {
+        self.save_if_due(now);
         if self.deadline().is_none_or(|d| now < d) {
             return;
         }
@@ -731,6 +774,8 @@ impl App {
     /// Quits. Unsaved changes to a file stop it (`:q!` discards them, through
     /// [`App::quit_writing`]); a draft is saved in the ledger first.
     fn quit_app(&mut self) {
+        // Everything open now comes back next time, so it's saved before closing.
+        self.save_place();
         if self.writing.is_some() && !self.close_writing(false) {
             return;
         }
@@ -1227,6 +1272,7 @@ fn config_message(config: &Config) -> Option<Message> {
 mod flow;
 mod learning_view;
 mod progress_view;
+mod resume;
 mod try_view;
 mod word_views;
 mod writing_view;

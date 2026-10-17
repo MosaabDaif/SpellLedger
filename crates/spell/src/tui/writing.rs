@@ -18,11 +18,12 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
+use serde::{Deserialize, Serialize};
 use spell_core::check::{Flag, Kind, Pass};
 use spell_core::writing::Targets;
 
 use super::theme::Theme;
-use crate::editor::{Editor, Pos};
+use crate::editor::{Editor, Pos, Spot};
 
 /// Where the text came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,25 @@ pub enum Source {
     File { path: PathBuf, endings: Endings },
     /// `spell check -`: there's no file until `:w <path>` names one.
     Stdin { endings: Endings },
+}
+
+/// A draft as resuming keeps it (see `app/resume.rs`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftPlace {
+    /// Its `writings` row.
+    pub id: i64,
+    pub text: String,
+    pub spot: Spot,
+    pub targets: Targets,
+    /// Seconds since it started: the timer goes on from here.
+    pub elapsed: i64,
+    /// What it's measured by so far (see [`Writing::counts`]).
+    pub counted: Vec<(String, bool)>,
+    pub accepted: Vec<String>,
+    pub dismissed: Vec<String>,
+    pub first_words: Option<usize>,
+    /// It had flags on screen: they're found again.
+    pub checked: bool,
 }
 
 /// How a file ends its lines, so saving changes only what I changed.
@@ -139,6 +159,67 @@ impl Writing {
         );
         draft.measure_at_end = true;
         draft
+    }
+
+    /// What resuming keeps of a draft: all of it, unsaved changes too, since it's my own
+    /// writing. `None` for anything else (a checked text is never kept).
+    pub fn draft_place(&self, now: Timestamp) -> Option<DraftPlace> {
+        let Source::Draft { targets, started } = &self.source else {
+            return None;
+        };
+        let sorted = |set: &HashSet<String>| {
+            let mut words: Vec<String> = set.iter().cloned().collect();
+            words.sort();
+            words
+        };
+        let mut counted: Vec<(String, bool)> = self
+            .counted
+            .iter()
+            .map(|(w, &am)| (w.clone(), am))
+            .collect();
+        counted.sort();
+        Some(DraftPlace {
+            id: self.writing_id?,
+            text: self.editor.text(),
+            spot: self.editor.spot(),
+            targets: *targets,
+            elapsed: (now.as_second() - started.as_second()).max(0),
+            counted,
+            accepted: sorted(&self.accepted),
+            dismissed: sorted(&self.dismissed),
+            first_words: self.first_words,
+            checked: !self.flags.is_empty(),
+        })
+    }
+
+    /// A draft back from its place: `saved` is its text as `:w` last saved it, so
+    /// changes made since are still unsaved. The timer goes on from where it was.
+    pub fn from_place(place: DraftPlace, saved: String, now: Timestamp) -> Writing {
+        let mut editor = Editor::multi_line(&place.text);
+        editor.return_to(place.spot);
+        let started =
+            Timestamp::from_second(now.as_second().saturating_sub(place.elapsed)).unwrap_or(now);
+        let mut draft = Writing::new(
+            editor,
+            Source::Draft {
+                targets: place.targets,
+                started,
+            },
+            saved,
+        );
+        draft.writing_id = Some(place.id);
+        draft.measure_at_end = true;
+        draft.counted = place.counted.into_iter().collect();
+        draft.accepted = place.accepted.into_iter().collect();
+        draft.dismissed = place.dismissed.into_iter().collect();
+        draft.first_words = place.first_words;
+        draft
+    }
+
+    /// The text as last opened or saved, hashed: resuming reopens a file only if it
+    /// still holds this.
+    pub fn saved_hash(&self) -> String {
+        format!("{:016x}", spell_core::writing::hash(&self.saved))
     }
 
     /// A file's text, or stdin's (no path).

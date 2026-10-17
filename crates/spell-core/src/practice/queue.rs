@@ -21,6 +21,7 @@
 //! Only when no new words are left at all is it my weakest words. Never an empty
 //! screen.
 
+use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -31,7 +32,7 @@ use crate::day;
 use crate::packs;
 
 /// What to practise.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Selection {
     /// Due words, then new ones: plain `spell`.
     Daily,

@@ -25,7 +25,7 @@ use spell_core::progress::{Progress, Span as Range, WordLine};
 use super::theme::Theme;
 
 /// The panels `j` and `k` move in (`h` and `l` go between them).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
     Words,
     Slips,
@@ -34,7 +34,7 @@ pub enum Panel {
 
 /// What the view shows besides the data: which span, which panel has the cursor, and
 /// where it is in each.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProgressView {
     pub span: Range,
     pub panel: Panel,

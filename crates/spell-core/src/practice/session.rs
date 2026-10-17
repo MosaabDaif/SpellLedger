@@ -10,11 +10,12 @@
 //!
 //! The summary comes when nothing is left, re-shows included.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 
 use super::card::Mode;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Showing {
     /// Its first time in the batch, in the mode its history gives.
     First,
@@ -24,7 +25,7 @@ pub enum Showing {
     AfterMiss,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Show {
     pub word_id: i64,
     pub showing: Showing,
@@ -42,7 +43,7 @@ impl Show {
 }
 
 /// How a word went in this batch.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct WordResult {
     word_id: i64,
     headword: String,
@@ -64,7 +65,7 @@ pub struct Summary {
     pub to_watch: Vec<(String, Option<String>)>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     /// The batch's first presentations still to come.
     upcoming: VecDeque<Show>,

@@ -10,8 +10,9 @@
 use crate::align::same_letter;
 use crate::options::Spelling;
 use crate::variants;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Verdict {
     /// Right. The note says what was different but allowed.
     Correct {

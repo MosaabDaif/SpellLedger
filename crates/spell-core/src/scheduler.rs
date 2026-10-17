@@ -14,8 +14,9 @@
 use fsrs::{FSRS, MemoryState};
 use jiff::Span;
 use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Rating {
     Again = 1,
     Hard = 2,

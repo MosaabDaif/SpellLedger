@@ -145,7 +145,7 @@ impl App {
     }
 
     /// Runs the check pass over the writing editor's text, and says what it found.
-    fn run_pass(&mut self) {
+    pub(super) fn run_pass(&mut self) {
         let Some(lex) = &self.lexicon else {
             return self
                 .error("no dictionary data, so nothing to check against (see spell data)".into());
@@ -261,6 +261,8 @@ impl App {
         }
         let quits = self.writing.as_ref().is_some_and(|w| w.close_quits);
         if self.close_writing(bang) && quits {
+            // Closed with :q, so it doesn't come back; what's under it does.
+            self.save_place();
             self.end_session();
             self.quit = true;
         }

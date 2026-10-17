@@ -35,12 +35,18 @@ impl App {
             return;
         }
         self.close_learning(false);
-        self.end_session();
         // Practice comes to the front: a list or word left open would hide it.
         self.words = None;
         self.word = None;
         self.progress = None;
         self.help = None;
+        self.begin_session(selection);
+        self.next_batch();
+    }
+
+    /// A new `sessions` row for `selection`, with nothing on screen yet.
+    pub(super) fn begin_session(&mut self, selection: Selection) {
+        self.end_session();
         let pack = match &selection {
             Selection::Pack(slug) => Some(slug.clone()),
             Selection::Daily => None,
@@ -54,7 +60,6 @@ impl App {
             Ok(id) => self.practice.session_id = Some(id),
             Err(e) => self.error(format!("could not write the ledger: {e}")),
         }
-        self.next_batch();
     }
 
     /// Records when the session ended (on quitting, or starting another).
@@ -66,7 +71,7 @@ impl App {
         }
     }
 
-    fn next_batch(&mut self) {
+    pub(super) fn next_batch(&mut self) {
         let limits = queue::Limits {
             session_size: self.options.session_size,
             new_per_day: self.options.new_per_day,
@@ -115,7 +120,7 @@ impl App {
     }
 
     /// Shows the next card, or the summary when the batch is done.
-    fn next_card(&mut self) {
+    pub(super) fn next_card(&mut self) {
         while let Some(show) = self.practice.session.next_show() {
             match self.load_shown(show) {
                 Ok(Some(shown)) => {
@@ -151,7 +156,7 @@ impl App {
         let Some(card) = card::load(conn, show.word_id)? else {
             return Ok(None);
         };
-        if card.suspended {
+        if card.suspended || card::deleted(conn, show.word_id)? {
             return Ok(None);
         }
         let mode = show.mode(card::mode_of(conn, show.word_id)?);
@@ -167,7 +172,7 @@ impl App {
     }
 
     /// A fresh answer box, in INSERT so I can type at once.
-    fn open_box(&mut self) {
+    pub(super) fn open_box(&mut self) {
         self.editor = Editor::single_line(super::is_answer_char);
         self.pending.clear();
         self.pending_since = None;

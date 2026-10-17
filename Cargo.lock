@@ -2016,6 +2016,8 @@ dependencies = [
  "jiff",
  "mlua",
  "ratatui",
+ "serde",
+ "serde_json",
  "spell-core",
 ]
 

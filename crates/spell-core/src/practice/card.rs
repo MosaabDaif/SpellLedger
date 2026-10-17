@@ -2,12 +2,13 @@
 
 use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::day;
 use crate::scheduler::Memory;
 
 /// How a card is shown. Worked out from the word's history each time, never stored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     /// Look, cover, write: the word is shown first, then covered. Never graded.
     Study,
@@ -59,6 +60,18 @@ pub fn load(conn: &Connection, word_id: i64) -> rusqlite::Result<Option<Card>> {
     };
     card.my_sentences = crate::capture::more_sentences(conn, word_id)?;
     Ok(Some(card))
+}
+
+/// A deleted word (or one not there at all) isn't shown, though its history stays.
+pub fn deleted(conn: &Connection, word_id: i64) -> rusqlite::Result<bool> {
+    let live: Option<bool> = conn
+        .query_row(
+            "SELECT deleted_at IS NULL FROM words WHERE id = ?1",
+            [word_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(live != Some(true))
 }
 
 fn load_row(conn: &Connection, word_id: i64) -> rusqlite::Result<Option<Card>> {

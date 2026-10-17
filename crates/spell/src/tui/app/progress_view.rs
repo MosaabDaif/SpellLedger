@@ -72,7 +72,7 @@ impl App {
         }
     }
 
-    fn show_progress(&mut self, mut view: ProgressView) {
+    pub(super) fn show_progress(&mut self, mut view: ProgressView) {
         let today = self.calendar().day_of(Timestamp::now());
         match progress::progress(
             self.ledger.conn(),
