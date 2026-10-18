@@ -146,6 +146,7 @@ s.opt.retention = 0.90
 s.opt.spelling = "ise"            -- or "oxford": accepts -ize, still requires -yse
 s.opt.listen_after_days = 21
 s.opt.tts = { "piper", "espeak-ng" }
+s.opt.piper_voice = "~/voices/en_GB-northern_english_male-medium.onnx"  -- Piper, when installed; "" for espeak-ng
 s.opt.day_starts = 4              -- the hour a new day starts (a late session counts for the evening)
 s.keymap.set("i", "jk", "<Esc>")
 s.keymap.set("n", "<leader>h", "hint")
@@ -309,7 +310,7 @@ As built (M5):
 - While a plan runs, the day's pack feeds practice and `new_per_day` is at least 15.
 - After day 14, show the comparison report and return to everyday mode. The pattern packs stay available with `:practice <pack>`.
 
-**`:test`:** the same 100 words every time (picked once with a stored seed, spread across categories), shown as Recall cards with audio when TTS is available, plus a 300-word writing task. The plan runs it on days 1, 7 and 14; afterwards I can retake it any time, for example monthly. The report compares every run: score per category, words fixed or regressed, errors per 100 words, and repeat errors.
+**`:test`:** the same 100 words every time (picked once with a stored seed, spread across categories), shown as Recall cards, plus a 300-word writing task. The plan runs it on days 1, 7 and 14; afterwards I can retake it any time, for example monthly. The report compares every run: score per category, words fixed or regressed, errors per 100 words, and repeat errors.
 
 Repeat errors for a day = distinct words already in my error log before that day that I misspelt again that day.
 
@@ -317,7 +318,7 @@ Repeat errors for a day = distinct words already in my error log before that day
 
 - **Plan days count days I practised.** `:plan start` makes today day 1; day N moves on the first time I answer a card or a test word on a new day. Missing days skips nothing, and a test day (1, 7, 14) stays until its test is done, so the tests come after 1, 7 and 14 practised days. `:plan stop` ends it early.
 - **Each day's pattern:** days 2–6 drill the British-forms packs (01–05), days 8–12 the spelling-rules packs (06–10), day 13 my most frequent slip, and days 1, 7 and 14 the test, which replaces the pattern block.
-- **`:plan`** lists the five blocks with ○ / ◐ / ● and minutes: ◐ from one minute, ● at the block's lower bound. `j`/`k` move and Enter starts one: reviews (the daily queue), the pattern (a rule card with the pack's rule, or the slip's tip, and two words with examples; Enter drills them), writing (`:draft 15m`), log errors (says how). Listening says it arrives in M7.
+- **`:plan`** lists the five blocks with ○ / ◐ / ● and minutes: ◐ from one minute, ● at the block's lower bound. `j`/`k` move and Enter starts one: reviews (the daily queue), the pattern (a rule card with the pack's rule, or the slip's tip, and two words with examples; Enter drills them), writing (`:draft 15m`), log errors (says how), listening (`:listen`, or skipped without speech: see M7).
 - **Minutes** are active time: each gap of up to a minute between keys counts for the block on screen (practice of a pack or slip and the test count as the pattern; the daily queue as reviews; a draft as writing; a checked file or `:try` as logging errors), added to `daily` every 15 seconds, on a change of block and on quitting. Counted whether or not a plan runs.
 - While a plan runs, `new_per_day` is at least 15, the day's pack comes right after my captures among new words, practice sessions record the plan day, and the statusline shows `plan day N`. Day 14's finished test shows the report and ends the plan.
 - **`:test`** picks its 100 words once into `test_words`: the packs in order, each pack's words sorted by a fixed hash (FNV-1a) of the headword, taken in turn from every pack. A run is a `sessions` row of kind `test`, finished only when its writing task is done; `:test` carries on an unfinished run at its next word, and `:q` pauses it.
@@ -330,6 +331,17 @@ Repeat errors for a day = distinct words already in my error log before that day
 - `:listen`: text-to-speech reads a sentence from pack sentences, my captured sentences, or a plain-text file (`:listen <file>`). I type it and press `Enter`, then see word-by-word proof marks. `zw` logs a missed word. In NORMAL, Space replays and `-`/`+` change the speed.
 - Save dictation accuracy (percentage of words correct) for the day.
 - TTS: espeak-ng `-v en-gb`, or Piper with an en_GB voice when installed. Call both as subprocesses, cache WAV files by hash, and play them with `pw-play` or `aplay`. If no engine is found, `:listen` explains how to install one. Nothing else in the app depends on audio.
+
+**As built (M7).**
+
+- **Engines**, called as programs, text on stdin: Piper (`--model <voice> --length_scale`) when `piper` is on PATH and `s.opt.piper_voice` names an `.onnx` voice that exists, else espeak-ng `-v en-gb` (the Nix package puts it at the end of PATH; Piper isn't packaged, as it pulls in torch). The `tts` option sets the order. Players: `pw-play`, else `aplay -q`. Changing `tts` or `piper_voice` looks again.
+- **Cache:** `$XDG_CACHE_HOME/spell-ledger/tts/<hash>.wav`, FNV-1a of engine, voice, speed and text, written under another name first. Sentences from `:listen <file>` are said from a file deleted after playing, so a private text is never kept.
+- **In the background:** a thread per utterance synthesises and plays; typing never waits, and a new utterance stops the one playing.
+- **No speech** (no engine, or no player): the first try says why in one line and nothing else changes: Listen cards stay Recall, `:listen` explains, the plan skips its listening block. Over SSH (`SSH_CONNECTION` set) the first sound says once that audio plays on the machine running spell. A failure in the background shows at the next key.
+- **Speak keys:** `<leader>l` says the word, `<leader>s` the sentence with the word in its gap (NORMAL, on practice cards). Not in `:test`.
+- **Listen cards:** a card is Listen when speech works, its stability passes `listen_after_days`, its last graded answer was right and it has a sentence; otherwise Recall. The front shows only the gapped sentence; the word, then the sentence, are said as it comes up. Graded as Recall (the review's mode is `listen`); a miss drops it back to Recall. `:test` answers never count towards a card's mode.
+- **`:listen`:** my sentences first (captured, then the others of mine), then the built-in examples, going on where the last `:listen` stopped (`meta`), or `:listen <file>` split into sentences (at `.`, `!`, `?` and blank lines; its place isn't kept). The box takes any text; Enter scores it word by word, ignoring case and punctuation: an edit distance over words, where a word that looks like a misspelling (at most half its letters differ) is wrong rather than missing. The result shows each word right, wrong (with proof marks) or left out, and words not in the sentence. `]s`/`[s` move between wrong words, `zw` logs one as my slip (context `listen`, as `spell check`'s), Enter goes on. In NORMAL, Space replays and `-`/`+` change the speed (50–200%, this session). Words and words right add up per day in `daily`; the progress view shows the span's percentage (`listen`). The text itself is never stored.
+- The plan's listening block starts `:listen` when speech works, else it's skipped; time in `:listen` counts for it.
 
 ## Data
 
@@ -395,7 +407,7 @@ Milestones:
 - **M4 Writing and checking:** the writing editor (grown from the M1 editor or edtui, decided here), `:draft`, `:e`, `:check` with its three levels, `spell check`, `spell try`, suggestions, code-vs-prose detection, errors per 100 words.
 - **M5 Slips:** extends the progress view (not a separate screen): 30-day and all-time spans, trend, repeat offenders, fixed words, `Enter` to drill a label, mnemonic prompts; `:slips` opens the view on its slips panel.
 - **M6 Plan and tests:** the optional 14-day plan, `:test` and its report, CSV import/export, backup.
-- **M7 Listening** (optional): the TTS module, Listen card mode, the speak keys, `:listen`, and audio in `:test`.
+- **M7 Listening** (optional): the TTS module, Listen card mode, the speak keys and `:listen`. `:test` stays silent: earlier runs had no audio, so runs stay comparable.
 
 Don't build these unless I ask: an FSRS optimiser, Anki .apkg export, Wiktionary/IPA import (measured for example sentences: Tatoeba and Leipzig were usable for 29 and 30 of 30 reading words, Wiktionary for 14, WordNet for 17), Kokoro TTS, user-supplied audio files, a Home Manager module, Lua word packs, mouse support, an exam mode (IELTS Task 1/2 timers, letter-by-letter listening), a Neovim plugin, sync between machines.
 

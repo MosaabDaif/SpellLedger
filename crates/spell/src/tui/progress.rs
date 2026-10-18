@@ -129,7 +129,7 @@ pub fn render(
             Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])
                 .areas(body);
         let [numbers, week, trend, offenders] = Layout::vertical([
-            Constraint::Length(6),
+            Constraint::Length(NUMBERS),
             Constraint::Length(8),
             Constraint::Length(5),
             Constraint::Fill(1),
@@ -147,7 +147,7 @@ pub fn render(
         // A short pane drops whole boxes rather than squashing them all, keeping the
         // practice numbers and some words: the slips stay longest, the week goes first.
         const WORDS: u16 = 5;
-        let mut room = body.height.saturating_sub(6 + WORDS);
+        let mut room = body.height.saturating_sub(NUMBERS + WORDS);
         let mut fits = |height: u16| {
             let ok = height <= room;
             if ok {
@@ -159,7 +159,7 @@ pub fn render(
         let with_trend = fits(5);
         let with_offenders = fits(offenders_height);
         let with_week = fits(8);
-        let mut heights = vec![Constraint::Length(6)];
+        let mut heights = vec![Constraint::Length(NUMBERS)];
         for (on, height) in [
             (with_slips, slips_height),
             (with_trend, 5),
@@ -233,6 +233,9 @@ fn focused<'a>(title: String, on: bool, theme: &Theme) -> Block<'a> {
     }
 }
 
+/// The practice box's height: five lines and the border.
+const NUMBERS: u16 = 7;
+
 fn numbers_box(p: &Progress, area: Rect, buf: &mut Buffer, theme: &Theme) {
     let block = boxed("practice".to_string(), theme);
     let inner = block.inner(area);
@@ -280,6 +283,19 @@ fn numbers_box(p: &Progress, area: Rect, buf: &mut Buffer, theme: &Theme) {
             percent(p.misses(), p.graded),
             &p.misses().to_string(),
             theme.miss,
+            width,
+            theme,
+        ),
+        // `:listen`: words I wrote down right, of the words dictated.
+        meter_line(
+            "listen",
+            percent(p.dictation.1, p.dictation.0),
+            &if p.dictation.0 == 0 {
+                "—".to_string()
+            } else {
+                format!("{:.0}%", 100.0 * percent(p.dictation.1, p.dictation.0))
+            },
+            theme.meter,
             width,
             theme,
         ),
@@ -736,6 +752,7 @@ mod snapshots {
                 fixed: 8,
                 fixed_this_month: 3,
             },
+            dictation: (40, 34),
             offenders: vec![
                 Offender {
                     word_id: 1,
@@ -845,6 +862,7 @@ mod colours {
             trend: Vec::new(),
             log: Default::default(),
             offenders: Vec::new(),
+            dictation: (0, 0),
         }
     }
 

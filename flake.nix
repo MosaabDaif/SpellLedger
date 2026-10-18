@@ -103,12 +103,15 @@
 
           # The package: `spell` with SPELL_DATA_DIR pointing at spell-data, so
           # everything works with no setup. An SPELL_DATA_DIR already set wins.
+          # espeak-ng goes at the end of PATH, so speech always works and an
+          # espeak-ng of my own comes first. Piper isn't here: it pulls in torch.
           spell-wrapped = pkgs.symlinkJoin {
             name = "spell-${commonArgs.version}";
             paths = [ spell ];
             nativeBuildInputs = [ pkgs.makeWrapper ];
             postBuild = ''
-              wrapProgram $out/bin/spell --set-default SPELL_DATA_DIR ${spell-data}
+              wrapProgram $out/bin/spell --set-default SPELL_DATA_DIR ${spell-data} \
+                --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.espeak-ng ]}
             '';
             meta.mainProgram = "spell";
           };

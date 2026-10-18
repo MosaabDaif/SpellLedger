@@ -256,7 +256,7 @@ pub const COMMANDS: &[CommandInfo] = &[
         "[file]",
         "dictation: hear a sentence, type it",
         Command::Listen,
-        Some("M7"),
+        None,
         Complete::Paths,
     ),
     cmd(

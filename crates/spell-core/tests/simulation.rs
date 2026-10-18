@@ -113,7 +113,7 @@ fn simulate(pattern: Pattern) -> Run {
         while let Some(show) = session.next_show() {
             shown += 1;
             let c = card::load(ledger.conn(), show.word_id).unwrap().unwrap();
-            let mode = show.mode(card::mode_of(ledger.conn(), show.word_id).unwrap());
+            let mode = show.mode(card::mode_of(ledger.conn(), show.word_id, None).unwrap());
             let tries = attempts.entry(show.word_id).or_default();
             *tries += 1;
             // Study is a copy of a word on screen: always right.

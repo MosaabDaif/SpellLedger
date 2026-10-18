@@ -163,7 +163,7 @@ pub fn answer(conn: &mut Connection, answer: Answer, judge: Judge) -> rusqlite::
 
     let review = if graded {
         let rating = rating_for(correct, answer.hints, cloze::letters(&card.headword));
-        Some(review(&tx, &card, attempt_id, rating, judge)?)
+        Some(review(&tx, &card, attempt_id, rating, judge, answer.mode)?)
     } else {
         // A word just studied stays in the queue (due today) until its Recall.
         if was_new {
@@ -206,6 +206,7 @@ fn review(
     attempt_id: i64,
     rating: Rating,
     judge: Judge,
+    mode: Mode,
 ) -> rusqlite::Result<Review> {
     let today = judge.today();
     let next = judge
@@ -214,7 +215,7 @@ fn review(
     tx.execute(
         "INSERT INTO reviews (word_id, attempt_id, at, day, rating, mode, elapsed_days,
                               stability_before, difficulty_before, stability, difficulty, due_day)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'recall', ?6, ?7, ?8, ?9, ?10, ?11)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?12, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             card.word_id,
             attempt_id,
@@ -227,6 +228,11 @@ fn review(
             next.memory.stability,
             next.memory.difficulty,
             day::key(next.due_day),
+            if mode == Mode::Listen {
+                "listen"
+            } else {
+                "recall"
+            },
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -329,6 +335,8 @@ pub enum Caught {
     Write,
     /// `zw` in a checked text.
     Check,
+    /// `zw` on a `:listen` result.
+    Listen,
 }
 
 impl Caught {
@@ -337,6 +345,7 @@ impl Caught {
             Caught::Try => "try",
             Caught::Write => "write",
             Caught::Check => "check",
+            Caught::Listen => "listen",
         }
     }
 }
@@ -401,7 +410,14 @@ pub fn log_slip(conn: &mut Connection, slip: Slip, judge: Judge) -> rusqlite::Re
     let review = if card::reviewed_on(&tx, word_id, today)? {
         None
     } else {
-        Some(review(&tx, &card, attempt_id, Rating::Again, judge)?)
+        Some(review(
+            &tx,
+            &card,
+            attempt_id,
+            Rating::Again,
+            judge,
+            Mode::Recall,
+        )?)
     };
     tx.execute(
         "UPDATE cards SET due_day = ?2 WHERE word_id = ?1 AND (due_day IS NULL OR due_day > ?2)",

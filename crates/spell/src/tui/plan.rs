@@ -19,6 +19,8 @@ pub struct PlanView {
     pub pattern_name: String,
     /// Seconds in each block today, in [`Block::ALL`]'s order.
     pub seconds: [u32; 5],
+    /// Speech works, so the listening block is `:listen`; else it's skipped.
+    pub listening: bool,
     /// The block under the cursor.
     pub cursor: usize,
     /// Enter on the pattern block: its rule card, before drilling.
@@ -72,7 +74,9 @@ impl PlanView {
                 let (low, high) = block.minutes();
                 let minutes = self.seconds[i] / 60;
                 let (sign, what) = match block {
-                    Block::Listening => ("–", "arrives in M7".to_string()),
+                    Block::Listening if !self.listening => {
+                        ("–", "skipped: no text-to-speech".to_string())
+                    }
                     _ => {
                         let sign = if minutes >= low {
                             "●"

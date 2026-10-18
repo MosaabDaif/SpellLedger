@@ -42,6 +42,10 @@ pub enum Context {
     Report,
     /// The plan (`:plan`): today's blocks, or the rule card.
     Plan,
+    /// `:listen` while typing what I hear.
+    ListenTyping,
+    /// `:listen` in NORMAL, and its result.
+    Listen,
     /// The `:help` overlay.
     Help,
     /// Checked before every other context.
@@ -50,7 +54,7 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order `:help` lists them.
-    pub const ALL: [Context; 16] = [
+    pub const ALL: [Context; 18] = [
         Context::Typing,
         Context::Answer,
         Context::WritingTyping,
@@ -64,6 +68,8 @@ impl Context {
         Context::Test,
         Context::Report,
         Context::Plan,
+        Context::ListenTyping,
+        Context::Listen,
         Context::Prompt,
         Context::Help,
         Context::Everywhere,
@@ -81,6 +87,8 @@ impl Context {
             Context::Test => "A :test card (NORMAL)",
             Context::Report => "The test report (:test report)",
             Context::Plan => "The 14-day plan (:plan)",
+            Context::ListenTyping => ":listen, typing (INSERT)",
+            Context::Listen => ":listen (NORMAL), and its result",
             Context::WritingTyping => "Writing editor, typing (INSERT)",
             Context::Writing => "Writing editor (NORMAL): :draft, :e, spell check",
             Context::Learning => "The learning list (NORMAL): :learning, spell learn",
@@ -126,6 +134,10 @@ pub enum Action {
     Drill,
     /// `:plan`: start the block under the cursor.
     StartBlock,
+    /// `:listen`: say the sentence again, slower or faster.
+    Replay,
+    Slower,
+    Faster,
     Run,
     Left,
     Right,
@@ -153,7 +165,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, for looking names up.
-    const ALL: [Action; 53] = [
+    const ALL: [Action; 56] = [
         Action::Submit,
         Action::Normal,
         Action::CommandLine,
@@ -184,6 +196,9 @@ impl Action {
         Action::PrevPanel,
         Action::Drill,
         Action::StartBlock,
+        Action::Replay,
+        Action::Slower,
+        Action::Faster,
         Action::Run,
         Action::Left,
         Action::Right,
@@ -242,6 +257,9 @@ impl Action {
             Action::PrevPanel => "prev_panel",
             Action::Drill => "drill",
             Action::StartBlock => "start_block",
+            Action::Replay => "replay",
+            Action::Slower => "slower",
+            Action::Faster => "faster",
             Action::Run => "run",
             Action::Left => "left",
             Action::Right => "right",
@@ -310,6 +328,9 @@ impl Action {
             Action::NextPanel => "the next panel: words, slips, repeat offenders",
             Action::PrevPanel => "the panel before",
             Action::Drill => "on a slip: drill it now; on a repeat offender: open the word",
+            Action::Replay => "say the sentence again",
+            Action::Slower => "speak slower (this session)",
+            Action::Faster => "speak faster (this session)",
             Action::StartBlock => {
                 "start the block under the cursor (the pattern shows its rule card first)"
             }
@@ -371,6 +392,7 @@ impl Default for Keymap {
         let learning = Context::Learning;
         let (test_typing, test) = (Context::TestTyping, Context::Test);
         let (report, plan) = (Context::Report, Context::Plan);
+        let (listen_typing, listen) = (Context::ListenTyping, Context::Listen);
         let (typing, answer, card, list, word, progress, prompt, help, everywhere) = (
             Context::Typing,
             Context::Answer,
@@ -504,6 +526,30 @@ impl Default for Keymap {
             (plan, one('?'), Help),
             (plan, one('q'), Close),
             (plan, code(Esc), Close),
+            // :listen: Space replays (no <leader> keys here, so it never waits).
+            (listen_typing, code(Enter), Submit),
+            (listen_typing, code(Esc), Normal),
+            (listen, code(Enter), Submit),
+            (listen, one(' '), Replay),
+            (listen, one('-'), Slower),
+            (listen, one('+'), Faster),
+            (
+                listen,
+                vec![Token::Key(Key::plain(']')), Token::Key(Key::plain('s'))],
+                NextFlag,
+            ),
+            (
+                listen,
+                vec![Token::Key(Key::plain('[')), Token::Key(Key::plain('s'))],
+                PrevFlag,
+            ),
+            (
+                listen,
+                vec![Token::Key(Key::plain('z')), Token::Key(Key::plain('w'))],
+                WrongWord,
+            ),
+            (listen, one(':'), CommandLine),
+            (listen, one('?'), Help),
             (word, code(Esc), Close),
             (writing_typing, code(Esc), Normal),
             (
@@ -623,7 +669,12 @@ impl Keymap {
         let action = Action::from_name(rhs)
             .ok_or_else(|| format!("unknown action: {rhs} (see :help keys)"))?;
         let candidates: &[Context] = match mode {
-            "i" => &[Context::Typing, Context::WritingTyping, Context::TestTyping],
+            "i" => &[
+                Context::Typing,
+                Context::WritingTyping,
+                Context::TestTyping,
+                Context::ListenTyping,
+            ],
             "n" => &[
                 Context::Answer,
                 Context::Writing,
@@ -635,6 +686,7 @@ impl Keymap {
                 Context::Test,
                 Context::Report,
                 Context::Plan,
+                Context::Listen,
                 Context::Help,
             ],
             other => return Err(format!("mode must be \"n\" or \"i\", not {other:?}")),

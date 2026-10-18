@@ -436,7 +436,7 @@ mod tests {
             .unwrap();
         assert!(in_log, "a test miss joins my error log");
         assert_eq!(
-            crate::practice::card::mode_of(conn, word.word_id).unwrap(),
+            crate::practice::card::mode_of(conn, word.word_id, Some(21)).unwrap(),
             crate::practice::Mode::Study,
             "and doesn't change how its card is shown"
         );

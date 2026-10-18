@@ -14,6 +14,16 @@ pub enum Mode {
     Study,
     /// The definition and the gapped sentence; I type the word.
     Recall,
+    /// Only the gapped sentence on screen; text-to-speech says the word, then the
+    /// sentence, and I type the word. Graded as Recall is.
+    Listen,
+}
+
+impl Mode {
+    /// Recall or Listen: typed from memory, and graded.
+    pub fn recalls(self) -> bool {
+        matches!(self, Mode::Recall | Mode::Listen)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,15 +130,37 @@ fn parse_day(key: Option<String>) -> Option<Date> {
     key.and_then(|k| k.parse().ok())
 }
 
-/// Study if the word has no graded attempt yet, or its last two were wrong;
-/// otherwise Recall. (Listen arrives in M7.)
+/// Study if the word has no graded attempt yet, or its last two were wrong. Listen
+/// once its stability passes `listen_after` days (`None`: no text-to-speech now) and
+/// its last graded answer was right, so a miss drops it back to Recall. Otherwise
+/// Recall.
 ///
 /// A word with one graded miss and nothing else (the seeded "outline", a word I got
 /// wrong in `spell try`) is in Recall: I've tried it, so I type it from memory.
-pub fn mode_of(conn: &Connection, word_id: i64) -> rusqlite::Result<Mode> {
-    Ok(match last_two_graded(conn, word_id)?.as_slice() {
-        [] | [false, false] => Mode::Study,
-        _ => Mode::Recall,
+pub fn mode_of(
+    conn: &Connection,
+    word_id: i64,
+    listen_after: Option<u32>,
+) -> rusqlite::Result<Mode> {
+    let last = last_two_graded(conn, word_id)?;
+    if matches!(last.as_slice(), [] | [false, false]) {
+        return Ok(Mode::Study);
+    }
+    let stability: Option<f64> = conn
+        .query_row(
+            "SELECT stability FROM cards WHERE word_id = ?1",
+            [word_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let listen = listen_after
+        .zip(stability)
+        .is_some_and(|(days, s)| s > f64::from(days));
+    Ok(if listen && last[0] {
+        Mode::Listen
+    } else {
+        Mode::Recall
     })
 }
 
@@ -185,7 +217,7 @@ mod tests {
 
     fn mode(answers: &[bool]) -> Mode {
         let (ledger, id) = word_with(answers);
-        mode_of(ledger.conn(), id).unwrap()
+        mode_of(ledger.conn(), id, None).unwrap()
     }
 
     #[test]
@@ -215,6 +247,35 @@ mod tests {
     }
 
     #[test]
+    fn a_stable_card_is_listened_to_until_a_miss() {
+        let stable = |answers: &[bool]| {
+            let (ledger, id) = word_with(answers);
+            ledger
+                .conn()
+                .execute(
+                    "INSERT INTO cards (word_id, stability) VALUES (?1, 30)",
+                    [id],
+                )
+                .unwrap();
+            (
+                mode_of(ledger.conn(), id, Some(21)).unwrap(),
+                mode_of(ledger.conn(), id, Some(40)).unwrap(),
+                mode_of(ledger.conn(), id, None).unwrap(),
+            )
+        };
+        assert_eq!(
+            stable(&[true, true]),
+            (Mode::Listen, Mode::Recall, Mode::Recall),
+            "past listen_after_days, and only with text-to-speech"
+        );
+        assert_eq!(
+            stable(&[true, false]).0,
+            Mode::Recall,
+            "a miss drops it back to Recall"
+        );
+    }
+
+    #[test]
     fn ungraded_attempts_do_not_count() {
         let (ledger, id) = word_with(&[true, false, false]);
         // A retype after the misses is right, but it's a copy: still Study.
@@ -226,7 +287,7 @@ mod tests {
                 [id],
             )
             .unwrap();
-        assert_eq!(mode_of(ledger.conn(), id).unwrap(), Mode::Study);
+        assert_eq!(mode_of(ledger.conn(), id, None).unwrap(), Mode::Study);
         assert!(missed_twice(ledger.conn(), id).unwrap());
     }
 }

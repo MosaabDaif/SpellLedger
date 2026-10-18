@@ -38,6 +38,8 @@ pub struct Options {
     pub listen_after_days: u32,
     /// Text-to-speech engines, tried in order.
     pub tts: Vec<String>,
+    /// Piper's voice: the path to an en_GB `.onnx` model. Piper is used only when set.
+    pub piper_voice: String,
     /// How long to wait for the next key of a mapping, in milliseconds.
     pub timeoutlen: u32,
     /// The local hour (0 to 23) at which a new day starts.
@@ -56,6 +58,7 @@ impl Default for Options {
             spelling: Spelling::Ise,
             listen_after_days: 21,
             tts: vec!["piper".into(), "espeak-ng".into()],
+            piper_voice: String::new(),
             timeoutlen: 1000,
             day_starts: crate::day::DEFAULT_DAY_STARTS,
         }
@@ -170,6 +173,12 @@ pub const OPTIONS: &[OptionInfo] = &[
         summary: "text-to-speech engines, tried in order",
     },
     OptionInfo {
+        name: "piper_voice",
+        kind: Kind::Str,
+        expected: "the path to an en_GB .onnx voice, or \"\"",
+        summary: "Piper's voice; Piper is used only when this is set and piper is installed",
+    },
+    OptionInfo {
         name: "timeoutlen",
         kind: Kind::Int,
         expected: "milliseconds from 0 to 10000",
@@ -254,6 +263,7 @@ impl Options {
                 }
                 self.tts = list;
             }
+            "piper_voice" => self.piper_voice = as_str(&value).ok_or_else(invalid)?.to_string(),
             "timeoutlen" => self.timeoutlen = int_in(&value, 0, 10_000).ok_or_else(invalid)?,
             "day_starts" => self.day_starts = int_in(&value, 0, 23).ok_or_else(invalid)? as u8,
             _ => unreachable!("every OPTIONS entry has a match arm"),
@@ -304,6 +314,7 @@ impl Options {
             },
             "listen_after_days" => self.listen_after_days.to_string(),
             "tts" => self.tts.join(","),
+            "piper_voice" => self.piper_voice.clone(),
             "timeoutlen" => self.timeoutlen.to_string(),
             "day_starts" => self.day_starts.to_string(),
             _ => unreachable!("every OPTIONS entry has a match arm"),

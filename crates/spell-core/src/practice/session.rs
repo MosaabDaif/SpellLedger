@@ -135,7 +135,7 @@ impl Session {
                 self.results.last_mut().expect("just pushed")
             }
         };
-        if mode == Mode::Recall && result.first_recall.is_none() {
+        if mode.recalls() && result.first_recall.is_none() {
             result.first_recall = Some(correct);
         }
         if !correct && result.first_miss.is_none() {
@@ -144,7 +144,9 @@ impl Session {
 
         let again = match (show.showing, mode, correct) {
             (Showing::First, Mode::Study, _) => Some(Showing::AfterStudy),
-            (Showing::First | Showing::AfterStudy, Mode::Recall, false) => Some(Showing::AfterMiss),
+            (Showing::First | Showing::AfterStudy, m, false) if m.recalls() => {
+                Some(Showing::AfterMiss)
+            }
             _ => None,
         };
         if let Some(showing) = again {

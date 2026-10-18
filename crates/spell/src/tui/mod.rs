@@ -6,6 +6,7 @@ mod help;
 mod keys;
 mod learning;
 mod line;
+mod listen;
 mod mode;
 mod plan;
 mod practice;

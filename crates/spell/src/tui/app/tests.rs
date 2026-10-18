@@ -14,6 +14,7 @@ fn paths() -> Paths {
         history_file: PathBuf::from("/home/me/.local/state/spell-ledger/history"),
         lex_file: PathBuf::from("/home/me/.local/share/spell-ledger/lex.db"),
         built_lex_file: PathBuf::from("/home/me/.local/share/spell-ledger/lex.db"),
+        tts_cache: PathBuf::from("/home/me/.cache/spell-ledger/tts"),
     }
 }
 
@@ -28,6 +29,7 @@ fn setup(ledger: Ledger, paths: Paths, config: Config) -> Setup {
         tz: TimeZone::UTC,
         no_color: false,
         start: Start::Daily,
+        speaker: crate::speech::Speaker::silent(),
     }
 }
 
@@ -356,14 +358,15 @@ fn bad_mappings_are_config_problems() {
 }
 
 #[test]
-fn speak_keys_say_there_is_no_speech_yet() {
+fn speak_keys_say_once_that_there_is_no_speech() {
     let mut app = app();
     press(&mut app, KeyCode::Esc);
     type_text(&mut app, " l");
-    assert_eq!(
-        app.message,
-        Some(Message::Info("No text-to-speech set up yet".into()))
-    );
+    let why = spell_core::tts::Missing::Engine.message();
+    assert_eq!(app.message, Some(Message::Info(why.into())));
+    app.message = None;
+    type_text(&mut app, " s");
+    assert_eq!(app.message, None, "said once");
 }
 
 // The command line.
@@ -824,6 +827,7 @@ fn command_history_survives_a_restart_but_try_is_never_kept() {
 mod capture;
 mod learning;
 mod m6;
+mod m7;
 mod practice;
 mod resume;
 mod today;

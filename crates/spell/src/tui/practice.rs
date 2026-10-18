@@ -200,9 +200,29 @@ fn look(v: &mut Lines, shown: &Shown) {
     v.text("Enter: cover it and type it from memory", v.theme.dim);
 }
 
-/// The front with a box: Recall, or Study covered.
+/// The front with a box: Recall, Listen, or Study covered.
 fn answer(v: &mut Lines, shown: &Shown) {
     let card = &shown.card;
+    // Listen: only the gapped sentence; the word and the sentence are said aloud.
+    if shown.mode == Mode::Listen {
+        v.text(
+            "listen · type the word you hear (<leader>l, <leader>s say it again)",
+            v.theme.dim,
+        );
+        v.blank();
+        if let Some(sentence) = shown
+            .sentence()
+            .and_then(|s| cloze::cloze(s, &card.headword))
+        {
+            v.text(&sentence, v.theme.text);
+        }
+        v.blank();
+        if let Some(hint) = shown.hint_text() {
+            v.text(&hint, v.theme.dim);
+        }
+        v.answer_box();
+        return;
+    }
     if shown.mode == Mode::Study {
         v.text("study · now type it from memory", v.theme.dim);
         v.blank();
@@ -299,7 +319,7 @@ fn result(v: &mut Lines, shown: &Shown, outcome: &Outcome, retyped: bool, suspen
 fn rating_line(shown: &Shown, outcome: &Outcome) -> String {
     let later = match (shown.show.showing, shown.mode, outcome.correct) {
         (Showing::First, Mode::Study, _) => " · it comes back later in this session",
-        (Showing::First | Showing::AfterStudy, Mode::Recall, false) => {
+        (Showing::First | Showing::AfterStudy, m, false) if m.recalls() => {
             " · it comes back later in this session"
         }
         _ => "",

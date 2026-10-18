@@ -148,6 +148,8 @@ pub struct Progress {
     pub log: Log,
     /// The words I miss most in the span, most first.
     pub offenders: Vec<Offender>,
+    /// `:listen` in the span: (words dictated, words right).
+    pub dictation: (u32, u32),
 }
 
 impl Progress {
@@ -235,6 +237,7 @@ pub fn progress(
         slips: slips(conn, &f, &t)?,
         week,
         ahead,
+        dictation: crate::dictation::totals(conn, from, today)?,
         trend: trend(conn, today)?,
         log: log(conn, today)?,
         offenders: offenders(conn, &f, &t)?,

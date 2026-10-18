@@ -426,10 +426,15 @@ impl App {
         let hidden = sentences::hidden(conn, card.word_id).ok()?;
         let sentences = sentences::for_card(&card, self.lexicon.as_ref(), &hidden);
         card.reps = saved.reps;
+        // A Listen card without speech now is a Recall card.
+        let mode = match saved.mode {
+            Mode::Listen if !self.can_speak() => Mode::Recall,
+            mode => mode,
+        };
         Some(Shown {
             card,
             show: saved.show,
-            mode: saved.mode,
+            mode,
             hints: saved.hints,
             sentences,
         })
@@ -463,6 +468,10 @@ impl App {
     pub(super) fn note_change(&mut self, now: Instant) {
         if self.quit {
             return;
+        }
+        // Speech that failed in the background says so at the next key.
+        if let Some(failure) = self.speaker.take_failure() {
+            self.error(format!("speech: {failure}"));
         }
         if self.moment() != self.place_moment {
             self.save_place();

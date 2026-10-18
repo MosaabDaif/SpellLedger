@@ -114,6 +114,8 @@ impl HelpDoc {
                 Context::Learning => &[NORMAL_KEYS, WRITING_KEYS],
                 Context::TestTyping => &[INSERT_KEYS],
                 Context::Test => &[NORMAL_KEYS],
+                Context::ListenTyping => &[INSERT_KEYS],
+                Context::Listen => &[NORMAL_KEYS],
                 _ => &[],
             };
             for (keys, desc) in editing.iter().copied().flatten() {
@@ -558,6 +560,7 @@ mod tests {
             history_file: PathBuf::from("/nonexistent/history"),
             lex_file: PathBuf::from("/nonexistent/lex.db"),
             built_lex_file: PathBuf::from("/nonexistent/lex.db"),
+            tts_cache: PathBuf::from("/nonexistent/tts"),
         };
         HelpDoc::build(
             &Keymap::default(),

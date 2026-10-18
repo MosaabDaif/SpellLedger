@@ -18,6 +18,8 @@ pub struct Paths {
     pub lex_file: PathBuf,
     /// Where `spell data build` writes: `$XDG_DATA_HOME/spell-ledger/lex.db`.
     pub built_lex_file: PathBuf,
+    /// Spoken words and sentences: `$XDG_CACHE_HOME/spell-ledger/tts/`.
+    pub tts_cache: PathBuf,
 }
 
 /// The environment variable naming the directory that holds `lex.db`.
@@ -43,6 +45,7 @@ impl Paths {
             history_file: state.join(APP_DIR).join("history"),
             lex_file,
             built_lex_file,
+            tts_cache: base.cache_dir().join(APP_DIR).join("tts"),
         })
     }
 }

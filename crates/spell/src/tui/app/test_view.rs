@@ -36,6 +36,10 @@ impl App {
         }
         self.close_learning(false);
         self.close_overlays();
+        // The test is silent: dictation stops.
+        if self.listen.take().is_some() {
+            self.speaker.stop();
+        }
         let conn = self.ledger.conn();
         let (run, again) = match test::unfinished(conn) {
             Ok(Some(run)) => {

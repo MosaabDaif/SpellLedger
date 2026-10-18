@@ -38,6 +38,9 @@ impl App {
         // Practice comes to the front: a list or word left open would hide it.
         self.close_overlays();
         self.test = None;
+        if self.listen.take().is_some() {
+            self.speaker.stop();
+        }
         self.begin_session(selection);
         self.next_batch();
     }
@@ -135,6 +138,7 @@ impl App {
                         self.open_box();
                         Screen::Answer(shown)
                     };
+                    self.say_listen_card();
                     return;
                 }
                 // Suspended or deleted since the batch was built: skip it.
@@ -164,9 +168,14 @@ impl App {
         if card.suspended || card::deleted(conn, show.word_id)? {
             return Ok(None);
         }
-        let mode = show.mode(card::mode_of(conn, show.word_id)?);
+        // Listen only while speech works, and only with a sentence to say.
+        let listen_after = self.can_speak().then_some(self.options.listen_after_days);
+        let mut mode = show.mode(card::mode_of(conn, show.word_id, listen_after)?);
         let hidden = sentences::hidden(conn, show.word_id)?;
         let sentences = sentences::for_card(&card, self.lexicon.as_ref(), &hidden);
+        if mode == Mode::Listen && sentences.is_empty() {
+            mode = Mode::Recall;
+        }
         Ok(Some(Shown {
             card,
             show,
@@ -260,7 +269,7 @@ impl App {
             }
         } else {
             // Missed twice: look at the proof, then cover it and write.
-            let covered = shown.mode == Mode::Recall
+            let covered = shown.mode.recalls()
                 && card::missed_twice(self.ledger.conn(), shown.card.word_id).unwrap_or(false);
             if !covered {
                 self.open_box();
@@ -485,7 +494,7 @@ impl App {
         let Screen::Answer(shown) = &mut self.practice.screen else {
             return self.error("hints are for Recall cards".into());
         };
-        if shown.mode != Mode::Recall {
+        if !shown.mode.recalls() {
             return self.error("hints are for Recall cards".into());
         }
         let word: Vec<char> = shown.card.headword.chars().collect();

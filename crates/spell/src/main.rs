@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod editor;
 mod key;
+mod speech;
 mod tui;
 
 use std::io::IsTerminal;
@@ -279,6 +280,7 @@ fn practise(paths: Paths, start: Start) -> anyhow::Result<()> {
     let ledger = open_ledger(&paths, &config)?;
     let (lexicon, lex_problem) = open_lexicon(&paths);
     let backup_problem = daily_backup(&paths, &config, &ledger);
+    let (options, tts_cache) = (config.options.clone(), paths.tts_cache.clone());
     let mut app = tui::App::new(tui::Setup {
         ledger,
         lexicon,
@@ -288,6 +290,7 @@ fn practise(paths: Paths, start: Start) -> anyhow::Result<()> {
         tz: TimeZone::system(),
         no_color: tui::no_color_from_env(),
         start,
+        speaker: speech::Speaker::new(&options, tts_cache),
     });
     tui::run(&mut app)?;
     if let Some(line) = app.farewell() {

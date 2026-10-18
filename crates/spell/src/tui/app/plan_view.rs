@@ -77,6 +77,7 @@ impl App {
             pattern,
             pattern_name,
             seconds,
+            listening: self.can_speak(),
             cursor,
             rule: None,
         });
@@ -131,7 +132,13 @@ impl App {
                     None => self.info("no slips yet: practise first, and they show here"),
                 },
             },
-            Block::Listening => self.info("listening arrives in M7: skip this block for now"),
+            Block::Listening => match self.speaker.missing() {
+                None => {
+                    self.plan_view = None;
+                    self.listen_command("");
+                }
+                Some(missing) => self.info(&format!("skipped: {}", missing.message())),
+            },
             Block::Writing => {
                 self.plan_view = None;
                 self.draft_command("15m");
@@ -217,6 +224,9 @@ impl App {
         }
         if self.test.is_some() {
             return Some(Block::Pattern);
+        }
+        if self.listen.is_some() {
+            return Some(Block::Listening);
         }
         if self.choice.is_some() {
             return Some(Block::Log);

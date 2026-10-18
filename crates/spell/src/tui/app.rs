@@ -34,6 +34,7 @@ use super::commands::{self, Command};
 use super::help::{HelpDoc, HelpView, SearchResult};
 use super::keys::{self, Action, Context, Key, Keymap, Lookup};
 use super::learning::Learning;
+use super::listen::ListenView;
 use super::mode::{CursorShape, Mode};
 use super::plan::PlanView;
 use super::practice::{Practice, Screen};
@@ -120,6 +121,17 @@ pub struct App {
     report: Option<ReportView>,
     /// `:plan`: today's blocks (over practice).
     plan_view: Option<PlanView>,
+    /// `:listen`, while it's open (over practice).
+    listen: Option<ListenView>,
+    /// Text-to-speech, in the background (see `crate::speech`).
+    speaker: crate::speech::Speaker,
+    /// The speaking speed, in percent: `-` and `+` in `:listen` change it.
+    speed: u32,
+    /// Said once: that there's no speech, and that audio plays where spell runs.
+    told_no_speech: bool,
+    told_ssh: bool,
+    /// The `tts` and `piper_voice` options the speaker was chosen with.
+    speech_for: (Vec<String>, String),
     /// The plan running, if one is, and today's day of it.
     plan: Option<(spell_core::plan::Plan, u32)>,
     /// For the plan's minutes: the last key, the block on screen then, and the
@@ -162,6 +174,8 @@ pub struct Setup {
     pub tz: TimeZone,
     pub no_color: bool,
     pub start: Start,
+    /// Text-to-speech: the machine's (`Speaker::new`), or silence in tests.
+    pub speaker: crate::speech::Speaker,
 }
 
 /// What to practise first.
@@ -208,9 +222,14 @@ impl App {
             tz,
             no_color,
             start,
+            speaker,
         } = setup;
         let history = History::load(&paths.history_file);
         let history_file = Some(paths.history_file.clone());
+        let speech_for = (
+            config.options.tts.clone(),
+            config.options.piper_voice.clone(),
+        );
         let mut app = App {
             ledger,
             paths,
@@ -241,6 +260,12 @@ impl App {
             report: None,
             plan_view: None,
             plan: None,
+            listen: None,
+            speaker,
+            speed: spell_core::tts::SPEED,
+            told_no_speech: false,
+            told_ssh: false,
+            speech_for,
             last_key: None,
             time_block: None,
             time_secs: 0.0,
@@ -481,7 +506,7 @@ impl App {
         } else if let Some(context) = self.overlay() {
             self.normal_key(key, context, now);
         } else if !self.has_editor() {
-            self.normal_key(key, Context::Card, now);
+            self.normal_key(key, self.card_context(), now);
         } else if !self.ed().mode().is_typing() {
             self.normal_key(key, self.editor_contexts().0, now);
         } else {
@@ -547,7 +572,7 @@ impl App {
         if let Some(context) = self.overlay() {
             context
         } else if !self.has_editor() {
-            Context::Card
+            self.card_context()
         } else {
             self.editor_contexts().0
         }
@@ -557,8 +582,10 @@ impl App {
     fn normal_key(&mut self, key: Key, context: Context, now: Instant) {
         // Halfway through an editor command (`d`, `f`, `r`), every key is the
         // editor's: `f<Space>` finds a space, it doesn't start a <leader> mapping.
-        if matches!(context, Context::Answer | Context::Writing | Context::Test)
-            && self.pending.is_empty()
+        if matches!(
+            context,
+            Context::Answer | Context::Writing | Context::Test | Context::Listen
+        ) && self.pending.is_empty()
             && !self.ed().pending_keys().is_empty()
         {
             // Except Enter in the answer box: it always submits, so it drops the
@@ -598,7 +625,10 @@ impl App {
     fn flush_to_editor(&mut self, context: Context) {
         self.pending_since = None;
         let keys = std::mem::take(&mut self.pending);
-        if matches!(context, Context::Answer | Context::Writing | Context::Test) {
+        if matches!(
+            context,
+            Context::Answer | Context::Writing | Context::Test | Context::Listen
+        ) {
             for key in keys {
                 self.ed_mut().handle(key);
             }
@@ -663,6 +693,9 @@ impl App {
     fn run(&mut self, action: Action) {
         match action {
             Action::Submit if self.test.is_some() && self.writing.is_none() => self.submit_test(),
+            Action::Submit if self.listen.is_some() && self.writing.is_none() => {
+                self.submit_listen()
+            }
             Action::Submit => self.go_on(),
             // `n` never covers a Study word: letters typed at it would land in the box.
             Action::Next if matches!(self.practice.screen, Screen::Look(_)) => {}
@@ -762,7 +795,11 @@ impl App {
             Action::Hint => self.hint(),
             Action::Define if self.overlay().is_some() => self.define_word(),
             Action::Define => self.define(),
-            Action::SayWord | Action::SaySentence => self.info("No text-to-speech set up yet"),
+            Action::SayWord => self.say_word(),
+            Action::SaySentence => self.say_sentence(),
+            Action::Replay => self.replay(),
+            Action::Slower => self.change_speed(false),
+            Action::Faster => self.change_speed(true),
             Action::RateAgain => self.rate(1),
             Action::RateHard => self.rate(2),
             Action::RateGood => self.rate(3),
@@ -770,6 +807,9 @@ impl App {
             Action::Mnemonic => self.edit_mnemonic(),
             Action::Syllables => self.edit_syllables(),
             Action::HideSentence => self.hide_sentence(),
+            Action::NextFlag if self.listen.is_some() => self.move_in_listen(true),
+            Action::PrevFlag if self.listen.is_some() => self.move_in_listen(false),
+            Action::WrongWord if self.listen.is_some() => self.log_listen_slip(),
             Action::NextFlag if self.learning.is_some() => self.jump_to_problem(true),
             Action::PrevFlag if self.learning.is_some() => self.jump_to_problem(false),
             Action::Suggest if self.learning.is_some() => self.suggest_on_list(),
@@ -857,10 +897,14 @@ impl App {
     /// An editor is on screen: the learning list, the writing editor, or practice's
     /// answer box.
     fn has_editor(&self) -> bool {
-        self.learning.is_some()
-            || self.writing.is_some()
-            || self.test.is_some()
-            || self.practice.has_box()
+        if self.learning.is_some() || self.writing.is_some() {
+            return true;
+        }
+        // :listen covers practice: its box is there until I press Enter.
+        if let Some(listen) = &self.listen {
+            return listen.result.is_none();
+        }
+        self.test.is_some() || self.practice.has_box()
     }
 
     /// The active editor's contexts: (NORMAL, typing).
@@ -871,8 +915,19 @@ impl App {
             (Context::Writing, Context::WritingTyping)
         } else if self.test.is_some() {
             (Context::Test, Context::TestTyping)
+        } else if self.listen.is_some() {
+            (Context::Listen, Context::ListenTyping)
         } else {
             (Context::Answer, Context::Typing)
+        }
+    }
+
+    /// Keys with no box on screen: `:listen`'s result, or a practice screen.
+    fn card_context(&self) -> Context {
+        if self.listen.is_some() {
+            Context::Listen
+        } else {
+            Context::Card
         }
     }
 
@@ -928,6 +983,10 @@ impl App {
                 if self.writing.is_some() {
                     return self.quit_writing(info.command, parsed.bang);
                 }
+                if self.listen.take().is_some() {
+                    self.speaker.stop();
+                    return self.info("dictation done for now");
+                }
                 // The run stays unfinished: `:test` carries on from this word.
                 if self.test.take().is_some() {
                     return self.info("test paused: :test carries on where you stopped");
@@ -967,10 +1026,7 @@ impl App {
             Command::Plan => self.plan_command(parsed.args),
             Command::Export => self.export_command(parsed.args),
             Command::Import => self.import_command(parsed.args),
-            Command::Listen => {
-                let milestone = info.arrives.unwrap_or("a later milestone");
-                self.error(format!(":{} arrives in {milestone}", info.name));
-            }
+            Command::Listen => self.listen_command(parsed.args),
         }
     }
 
@@ -1044,6 +1100,13 @@ impl App {
     /// key, so they need nothing here.)
     fn apply_options(&mut self) {
         self.theme = Theme::new(self.options.theme, self.no_color);
+        // A new engine order or Piper voice: look for speech again.
+        let wanted = (self.options.tts.clone(), self.options.piper_voice.clone());
+        if wanted != self.speech_for {
+            self.speech_for = wanted;
+            self.speaker = crate::speech::Speaker::new(&self.options, self.paths.tts_cache.clone());
+            self.told_no_speech = false;
+        }
         self.refresh_counts();
         // An open help page shows option values: rebuild it in place.
         if self.help.is_some() {
@@ -1169,9 +1232,12 @@ impl App {
             (None, None, None) if self.learning.is_some() => self.draw_learning(frame, main),
             (None, None, None) if self.writing.is_some() => self.draw_writing(frame, column),
             (None, None, None) => {
-                let view = match &self.test {
-                    Some(test) => test.view(&self.theme, column.width as usize),
-                    None => self.practice.screen.view(
+                let view = match (&self.test, &self.listen) {
+                    (Some(test), _) => test.view(&self.theme, column.width as usize),
+                    (None, Some(listen)) => {
+                        listen.view(&self.theme, column.width as usize, self.speed)
+                    }
+                    (None, None) => self.practice.screen.view(
                         &self.theme,
                         column.width as usize,
                         column.height as usize,
@@ -1310,6 +1376,13 @@ impl App {
             (None, None, None) => match (&self.learning, &self.writing) {
                 (Some(list), _) => (list.status(), None),
                 (None, Some(writing)) => (self.writing_status(writing), Some(writing.position())),
+                (None, None) if self.listen.is_some() => {
+                    let listen = self.listen.as_ref().expect("listen is open");
+                    (
+                        "listen".into(),
+                        Some((listen.at + 1, listen.sentences.len())),
+                    )
+                }
                 (None, None) if self.test.is_some() => {
                     let answered = self.test.as_ref().map_or(0, |t| t.answered);
                     ("test".into(), Some((answered + 1, spell_core::test::SIZE)))
@@ -1382,6 +1455,7 @@ fn config_message(config: &Config) -> Option<Message> {
 mod csv_view;
 mod flow;
 mod learning_view;
+mod listen_view;
 mod plan_view;
 mod progress_view;
 mod resume;
